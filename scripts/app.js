@@ -1,6 +1,6 @@
 import { getProfile, saveProfile, getMemoryStore, clearAllLocalData, executeClientTool } from './tools.js';
 import { runCameraScan, stopCamera, toggleTorch, captureImmediately, isCameraOpen } from './vision.js';
-import { startAlwaysOnListener, stopAlwaysOnListener, enqueueSpeechSentence, stopSpeaking, isAssistantSpeaking, getBcp47 } from './audio-vad.js';
+import { startAlwaysOnListener, stopAlwaysOnListener, enqueueSpeechSentence, stopSpeaking, isAssistantSpeaking, isAudioContextSuspended, resumeAudioIfNeeded, getBcp47 } from './audio-vad.js';
 
 const LANGUAGES = [
   { code: 'hi', native: 'हिन्दी', latin: 'Hindi' }, { code: 'en', native: 'English', latin: 'English' },
@@ -119,7 +119,7 @@ function updateVoiceUIState(state) {
   $('mic-status-dot').classList.toggle('busy', state === 'speaking');
   $('dock-mic-btn').classList.toggle('muted', state === 'muted');
   $('dock-mic-btn').classList.toggle('speaking', state === 'speaking');
-  $('mic-state-label').textContent = state === 'speaking' ? (en ? 'Speaking' : 'बोल रहा हूँ') : state === 'muted' ? (en ? 'Mic Off' : 'माइक बंद') : (en ? 'Mic On' : 'माइक चालू');
+  $('mic-state-label').textContent = state === 'speaking' ? (en ? 'Speaking' : 'बोल रहा हूँ') : state === 'hearing' ? (en ? 'Hearing...' : 'सुन रहा हूँ...') : state === 'muted' ? (en ? 'Mic Off' : 'माइक बंद') : (en ? 'Mic On' : 'माइक चालू');
   $('type-stop-icon').textContent = state === 'speaking' ? '■' : '✎';
   $('type-stop-label').textContent = state === 'speaking' ? (en ? 'Stop' : 'रुकें') : (en ? 'Type' : 'लिखें');
 }
@@ -157,7 +157,8 @@ function bindWorkspaceEvents() {
     else setToolActivity(false);
   });
 
-  $('dock-mic-btn').addEventListener('click', () => {
+  $('dock-mic-btn').addEventListener('click', async () => {
+    if (micEnabled && isAudioContextSuspended()) { await resumeAudioIfNeeded(); updateVoiceUIState('listening'); return; }
     micEnabled = !micEnabled;
     if (micEnabled) startAlwaysOnListener({ getProfile, onTranscript: handleUserQuery, onStateChange: updateVoiceUIState });
     else { stopSpeaking(); stopAlwaysOnListener(updateVoiceUIState); }

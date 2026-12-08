@@ -1,4 +1,4 @@
-let isListening = false, isSpeaking = false, cooldownUntil = 0, lastSpoken = '';
+let isListening = false, isSpeaking = false, cooldownUntil = 0;
 let audioCtx = null, micStream = null, procNode = null;
 let ringFrames = [], activeFrames = [], speechActive = false, silenceStart = 0;
 let ttsQueue = [], ttsActive = false;
@@ -11,12 +11,19 @@ const LANG_BCP47 = {
 
 export const getBcp47 = (c) => LANG_BCP47[c] || 'hi-IN';
 export const isAssistantSpeaking = () => isSpeaking || ttsActive || ttsQueue.length > 0;
+export const isAudioContextSuspended = () => Boolean(audioCtx && audioCtx.state === 'suspended');
+
+export async function resumeAudioIfNeeded() {
+  if (audioCtx && audioCtx.state === 'suspended') {
+    await audioCtx.resume().catch(() => {});
+  }
+}
 
 export function stopSpeaking(onStateChange) {
   ttsQueue = [];
   ttsActive = false;
   isSpeaking = false;
-  cooldownUntil = performance.now() + 450;
+  cooldownUntil = performance.now() + 400;
   if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch (_) {} }
   if (typeof onStateChange === 'function') onStateChange(isListening ? 'listening' : 'muted');
 }
@@ -31,7 +38,6 @@ function cleanTts(raw) {
 export function enqueueSpeechSentence(sentence, profile = {}, onStateChange = null) {
   const clean = cleanTts(sentence);
   if (!clean || !window.speechSynthesis) return;
-  lastSpoken = (lastSpoken + ' ' + clean).slice(-300);
   ttsQueue.push({ text: clean, profile, onStateChange });
   pumpTtsQueue();
 }
@@ -46,7 +52,7 @@ function pumpTtsQueue() {
   const u = new SpeechSynthesisUtterance(item.text);
   const lang = getBcp47(item.profile.languageCode);
   u.lang = lang;
-  u.rate = item.profile.ageGroup === '60+' ? 0.96 : 1.04;
+  u.rate = item.profile.ageGroup === '60+' ? 0.96 : 1.05;
   const voices = window.speechSynthesis.getVoices();
   const v = voices.find((x) => x.lang.toLowerCase().startsWith(lang.toLowerCase()) && /india|swara|lekha|heera|neural/i.test(x.name)) ||
             voices.find((x) => x.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
@@ -58,7 +64,7 @@ function pumpTtsQueue() {
       pumpTtsQueue();
     } else {
       isSpeaking = false;
-      cooldownUntil = performance.now() + 600;
+      cooldownUntil = performance.now() + 550;
       if (typeof item.onStateChange === 'function') item.onStateChange(isListening ? 'listening' : 'muted');
     }
   };
@@ -96,7 +102,11 @@ function encodeWav16k(floatChunks, inputRate) {
 }
 
 export async function startAlwaysOnListener({ getProfile, onTranscript, onStateChange }) {
-  if (isListening) { if (audioCtx?.state === 'suspended') await audioCtx.resume().catch(() => {}); return; }
+  if (isListening) {
+    await resumeAudioIfNeeded();
+    if (typeof onStateChange === 'function') onStateChange('listening');
+    return;
+  }
   if (!navigator.mediaDevices?.getUserMedia) return;
 
   try {
@@ -107,16 +117,20 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
     if (typeof onStateChange === 'function') onStateChange('listening');
 
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') await audioCtx.resume().catch(() => {});
-    window.addEventListener('pointerdown', () => audioCtx?.resume().catch(() => {}), { once: true });
+    await resumeAudioIfNeeded();
+
+    const unlock = () => resumeAudioIfNeeded();
+    ['pointerdown', 'touchstart', 'click'].forEach((evt) =>
+      window.addEventListener(evt, unlock, { passive: true })
+    );
 
     const src = audioCtx.createMediaStreamSource(micStream);
     procNode = audioCtx.createScriptProcessor(2048, 1, 1);
     const rate = audioCtx.sampleRate;
-    const RMS_THRESHOLD = 0.025;
+    const RMS_THRESHOLD = 0.0085; // Calibrated for Android Chrome mobile mic
 
     procNode.onaudioprocess = (e) => {
-      if (!isListening) return;
+      if (!isListening || audioCtx.state === 'suspended') return;
       if (isAssistantSpeaking() || performance.now() < cooldownUntil) {
         speechActive = false; activeFrames = []; ringFrames = [];
         return;
@@ -133,24 +147,26 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
           speechActive = true;
           activeFrames = [...ringFrames];
           ringFrames = [];
+          if (typeof onStateChange === 'function') onStateChange('hearing');
         }
         activeFrames.push(frame);
         silenceStart = 0;
       } else if (speechActive) {
         activeFrames.push(frame);
         if (!silenceStart) silenceStart = now;
-        if (now - silenceStart > 650) {
+        if (now - silenceStart > 600) {
           speechActive = false;
           silenceStart = 0;
+          if (typeof onStateChange === 'function') onStateChange('listening');
           const captured = [...activeFrames];
           activeFrames = [];
-          if (captured.length >= 6) {
+          if (captured.length >= 5) {
             transcribeWav(encodeWav16k(captured, rate), getProfile(), onTranscript);
           }
         }
       } else {
         ringFrames.push(frame);
-        if (ringFrames.length > 14) ringFrames.shift(); // ~0.7s lossless pre-buffer
+        if (ringFrames.length > 14) ringFrames.shift();
       }
     };
 
