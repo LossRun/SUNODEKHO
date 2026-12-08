@@ -8,8 +8,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Gujarati:wght@400;600&family=Noto+Sans+Gurmukhi:wght@400;600&family=Noto+Sans+Kannada:wght@400;600&family=Noto+Sans+Malayalam:wght@400;600&family=Noto+Sans+Oriya:wght@400;600&family=Noto+Sans+Tamil:wght@400;600&family=Noto+Sans+Telugu:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
   <link rel="stylesheet" href="./styles/style.css" />
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -22,14 +25,13 @@
         </div>
         <div class="header-actions">
           <button type="button" id="onboard-theme-btn" class="pill-btn icon-pill" aria-label="Toggle Theme">
-            <span class="theme-icon">◐</span>
+            <span class="theme-glyph">◐</span>
           </button>
           <button type="button" id="onboard-skip-btn" class="pill-btn ghost-pill">Skip</button>
         </div>
       </header>
 
       <main class="onboard-body">
-        <!-- Step 1: Language Selection -->
         <div class="onboard-step active" data-step="1">
           <p class="step-kicker">Step 1 of 5</p>
           <h1 class="step-title">अपनी भाषा चुनें<br /><span class="sub-en">Choose your language</span></h1>
@@ -37,7 +39,6 @@
           <div id="language-grid" class="lang-grid" role="radiogroup" aria-label="Languages"></div>
         </div>
 
-        <!-- Step 2: Name the AI -->
         <div class="onboard-step" data-step="2">
           <p class="step-kicker" data-i18n="step2_kicker">Step 2 of 5</p>
           <h1 class="step-title" data-i18n="step2_title">आप मुझे किस नाम से बुलाना चाहेंगे?</h1>
@@ -54,7 +55,6 @@
           </div>
         </div>
 
-        <!-- Step 3: About You -->
         <div class="onboard-step" data-step="3">
           <p class="step-kicker" data-i18n="step3_kicker">Step 3 of 5</p>
           <h1 class="step-title" data-i18n="step3_title">अपने बारे में थोड़ा बताएं</h1>
@@ -88,7 +88,6 @@
           </div>
         </div>
 
-        <!-- Step 4: Assistant Style -->
         <div class="onboard-step" data-step="4">
           <p class="step-kicker" data-i18n="step4_kicker">Step 4 of 5</p>
           <h1 class="step-title" data-i18n="step4_title">मैं आपसे कैसे बात करूँ?</h1>
@@ -109,7 +108,6 @@
           </div>
         </div>
 
-        <!-- Step 5: Help Preferences -->
         <div class="onboard-step" data-step="5">
           <p class="step-kicker" data-i18n="step5_kicker">Step 5 of 5</p>
           <h1 class="step-title" data-i18n="step5_title">आपको किस काम में मदद चाहिए?</h1>
@@ -143,18 +141,20 @@
         </div>
 
         <div class="header-actions">
-          <button type="button" id="home-theme-btn" class="pill-btn icon-pill" aria-label="Switch Theme">◐</button>
-          <button type="button" id="menu-drawer-btn" class="pill-btn icon-pill" aria-label="Menu & Memory">☰</button>
+          <button type="button" id="home-theme-btn" class="pill-btn icon-pill" aria-label="Switch Theme">
+            <span class="theme-glyph">◐</span>
+          </button>
+          <button type="button" id="menu-drawer-btn" class="pill-btn icon-pill" aria-label="Menu & Memory">
+            <span class="menu-glyph">☰</span>
+          </button>
         </div>
       </header>
 
-      <!-- Active Tool Status Pill (Shows live web search / memory check / python math) -->
       <div id="tool-activity-bar" class="tool-activity hidden" role="status" aria-live="polite">
         <span class="spinner-dot"></span>
         <span id="tool-activity-text">Thinking...</span>
       </div>
 
-      <!-- Conversation & Welcome Stage -->
       <main id="chat-stage" class="chat-stage">
         <div id="welcome-hero" class="welcome-hero">
           <div id="voice-orb" class="voice-orb listening" aria-hidden="true">
@@ -187,7 +187,6 @@
         <div id="message-list" class="message-list" aria-live="polite"></div>
       </main>
 
-      <!-- On-Demand Camera Drawer (Hidden & Hardware OFF by default) -->
       <div id="camera-drawer" class="camera-drawer hidden" aria-hidden="true">
         <div class="camera-header">
           <span id="camera-aim-status" class="aim-badge">कैमरा तैयार हो रहा है...</span>
@@ -204,13 +203,11 @@
         </div>
       </div>
 
-      <!-- Optional Text Input Bar (Toggles open when user taps Type) -->
       <div id="text-input-bar" class="text-dock hidden">
         <input type="text" id="chat-text-input" class="text-field" placeholder="यहाँ लिखें या SMS पेस्ट करें..." />
         <button type="button" id="send-text-btn" class="pill-btn primary-pill">भेजें</button>
       </div>
 
-      <!-- Unified Bottom Control Dock -->
       <footer class="bottom-dock">
         <button type="button" id="dock-camera-btn" class="dock-side-btn" aria-label="Open Camera">
           <span>📷</span>
