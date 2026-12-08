@@ -99,39 +99,50 @@ function bindOnboardingEvents() {
   document.querySelectorAll('.voice-fill-btn').forEach((b) => b.addEventListener('click', () => { const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR || !$(b.dataset.target)) return; const r = new SR(); r.lang = getBcp47(draftProfile.languageCode); r.onresult = (e) => { const v = e.results?.[0]?.[0]?.transcript?.trim(); if (v) $(b.dataset.target).value = v; }; r.start(); }));
 }
 
-function enterWorkspace() {
-  const p = getProfile();
-  document.body.classList.toggle('senior-mode', p.ageGroup === '60+');
-  applyTranslations(p.languageCode); refreshIdentityUI(p); refreshSavedMemoryDrawer(); showView('home');
-  if (micEnabled) startAlwaysOnListener({
+function startLiveMicSession() {
+  startAlwaysOnListener({
     getProfile,
     getMemoryStore,
     getRecentHistory: () => conversationHistory,
-    onLiveTurnStart: () => { $("welcome-hero").classList.add("hidden"); setToolActivity(true, "Gemini Live..."); },
+    onLiveTurnStart: () => { $('welcome-hero').classList.add('hidden'); setToolActivity(true, 'Gemini Live...'); },
     onLiveUserTranscript: (uTxt) => {
       if (!uTxt) return;
       if (/^(रुकें?|रुको|चुप|stop|ruko)$/i.test(uTxt)) return stopSpeaking(updateVoiceUIState);
-      if (/(कैमरा खोल|open camera|camera kholo)/i.test(uTxt)) return void triggerDirectCameraScan("ocr_document");
-      let uEl = document.getElementById("live-user-bubble");
-      if (!uEl) { appendMessage("user", getProfile().userName || "आप", uTxt); uEl = $("message-list").lastElementChild; uEl.id = "live-user-bubble"; }
-      else { uEl.querySelector(".msg-body").innerHTML = formatRichMessageHtml(uTxt); }
+      if (/(कैमरा खोल|open camera|camera kholo)/i.test(uTxt)) return void triggerDirectCameraScan('ocr_document');
+      let uEl = document.getElementById('live-user-bubble');
+      if (!uEl) { appendMessage('user', getProfile().userName || 'आप', uTxt); uEl = $('message-list').lastElementChild; uEl.id = 'live-user-bubble'; }
+      else { uEl.querySelector('.msg-body').innerHTML = formatRichMessageHtml(uTxt); }
     },
     onLiveAssistantText: (aTxt, isDone) => {
       setToolActivity(false);
-      let aEl = document.getElementById("live-ai-bubble");
-      if (!aEl) { appendMessage("assistant", getProfile().aiName, aTxt); aEl = $("message-list").lastElementChild; aEl.id = "live-ai-bubble"; }
-      else { const b = aEl.querySelector(".msg-body"); b.innerHTML = formatRichMessageHtml(aTxt); if (window.renderMathInElement) window.renderMathInElement(b, { delimiters: [{ left: "$", right: "$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false }); }
+      let aEl = document.getElementById('live-ai-bubble');
+      if (!aEl) { appendMessage('assistant', getProfile().aiName, aTxt); aEl = $('message-list').lastElementChild; aEl.id = 'live-ai-bubble'; }
+      else {
+        const b = aEl.querySelector('.msg-body');
+        b.innerHTML = formatRichMessageHtml(aTxt);
+        if (window.renderMathInElement) window.renderMathInElement(b, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
+      }
       if (isDone) {
-        const uEl = document.getElementById("live-user-bubble");
-        if (uEl) { conversationHistory.push({ role: "user", content: uEl.querySelector(".msg-body").textContent }); uEl.removeAttribute("id"); }
-        conversationHistory.push({ role: "assistant", content: aTxt });
-        aEl.removeAttribute("id");
+        const uEl = document.getElementById('live-user-bubble');
+        if (uEl) { conversationHistory.push({ role: 'user', content: uEl.querySelector('.msg-body').textContent }); uEl.removeAttribute('id'); }
+        if (aTxt) conversationHistory.push({ role: 'assistant', content: aTxt });
+        aEl.removeAttribute('id');
       }
     },
     onLiveToolCall: (name, args) => executeClientTool(name, args, {
       onRenameAI: (n) => refreshIdentityUI({ ...getProfile(), aiName: n }),
       onMemoryUpdated: refreshSavedMemoryDrawer,
-      onActivateCamera: (m, s) => runCameraScan(m, s, (h) => 
+      onActivateCamera: (m, s) => runCameraScan(m, s)
+    }),
+    onStateChange: updateVoiceUIState
+  });
+}
+
+function enterWorkspace() {
+  const p = getProfile();
+  document.body.classList.toggle('senior-mode', p.ageGroup === '60+');
+  applyTranslations(p.languageCode); refreshIdentityUI(p); refreshSavedMemoryDrawer(); showView('home');
+  if (micEnabled) startLiveMicSession();
 }
 
 function refreshIdentityUI(p = getProfile()) {
@@ -157,12 +168,10 @@ async function triggerDirectCameraScan(mode = 'ocr_document') {
   const p = getProfile();
   $('welcome-hero').classList.add('hidden');
   setToolActivity(true, p.languageCode === 'en' ? 'Opening camera...' : 'कैमरा खुल रहा है...');
-  const scan = await runCameraScan(mode, 10, (hint) => 
+  const scan = await runCameraScan(mode, 10);
   if (!scan?.success) {
     setToolActivity(false);
-    const msg = scan?.error || (p.languageCode === 'en' ? 'Camera could not start.' : 'कैमरा चालू नहीं हो सका।');
-    appendMessage('assistant', p.aiName, msg, true);
-    
+    appendMessage('assistant', p.aiName, scan?.error || 'Camera could not start.', true);
     return;
   }
   await handleUserQuery(`Camera scan result (${scan.provider || 'vision'}): ${scan.analysis}`, true);
@@ -170,7 +179,6 @@ async function triggerDirectCameraScan(mode = 'ocr_document') {
 
 function bindWorkspaceEvents() {
   $('home-theme-btn').addEventListener('click', toggleTheme);
-
   document.querySelectorAll('.quick-card').forEach((c) => c.addEventListener('click', () => {
     const a = c.dataset.action, p = getProfile();
     if (a === 'scan_medicine') triggerDirectCameraScan('expiry_label');
@@ -183,8 +191,7 @@ function bindWorkspaceEvents() {
   $('close-camera-btn').addEventListener('click', () => stopCamera('user_closed'));
   $('torch-toggle-btn').addEventListener('click', () => toggleTorch());
   $('capture-now-btn').addEventListener('click', async () => {
-    const p = getProfile();
-    setToolActivity(true, p.languageCode === 'en' ? 'Reading photo...' : 'फ़ोटो पढ़ रहा हूँ...');
+    setToolActivity(true, 'Reading photo...');
     const scan = await captureImmediately('ocr_document');
     if (scan?.success) await handleUserQuery(`Camera scan result (${scan.provider || 'vision'}): ${scan.analysis}`, true);
     else setToolActivity(false);
@@ -192,7 +199,7 @@ function bindWorkspaceEvents() {
 
   $('dock-mic-btn').addEventListener('click', () => {
     micEnabled = !micEnabled;
-    if (micEnabled) startAlwaysOnListener({ getProfile, onTranscript: handleUserQuery, onStateChange: updateVoiceUIState });
+    if (micEnabled) startLiveMicSession();
     else { stopSpeaking(); stopAlwaysOnListener(updateVoiceUIState); }
   });
 
@@ -232,7 +239,6 @@ function bindWorkspaceEvents() {
   $('clear-all-data-btn').addEventListener('click', () => {
     clearAllLocalData(); conversationHistory = []; $('message-list').innerHTML = ''; $('welcome-hero').classList.remove('hidden');
     refreshSavedMemoryDrawer(); closeD();
-    
   });
 }
 
@@ -250,17 +256,6 @@ async function handleUserQuery(userText, isInternalScan = false) {
   if (/^(रुकें?|रुको|चुप|stop|ruko|quiet)$/i.test(clean)) return stopSpeaking(updateVoiceUIState);
   if (/^(कैमरा बंद|camera band|close camera)$/i.test(clean)) return stopCamera('voice_closed');
   if (/^(टॉर्च चलाओ|टॉर्च ऑन|torch on|flashlight on)$/i.test(clean)) return void (await toggleTorch());
-  if (/(कैमरा खोल|कैमरा ऑन|open camera|camera kholo|scan kar)/i.test(clean)) return void (await triggerDirectCameraScan("ocr_document"));
-  if (/^(अभी क्या समय|क्या टाइम|time kya|what time|आज क्या तारीख|आज कौन सी तारीख|today date)/i.test(clean)) {
-    const p = getProfile();
-    $("welcome-hero").classList.add("hidden");
-    appendMessage("user", p.userName || "आप", clean);
-    const nowStr = new Intl.DateTimeFormat("hi-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true }).format(new Date());
-    const ans = "अभी **" + nowStr + "** हो रहे हैं।";
-    appendMessage("assistant", p.aiName, ans);
-    
-    return;
-  }
 
   if (isProcessingTurn) return;
   isProcessingTurn = true;
@@ -275,9 +270,7 @@ async function handleUserQuery(userText, isInternalScan = false) {
   setToolActivity(true, profile.languageCode === 'en' ? 'Thinking...' : 'सोच रहा हूँ...');
 
   try {
-    let steps = 0, finalReply = '';
-    while (steps++ < 4) {
-      let aEl = null;
+    let aEl = null;
     await runLiveBurst({
       textPrompt: clean,
       profile,
@@ -285,18 +278,11 @@ async function handleUserQuery(userText, isInternalScan = false) {
       recentHistory: conversationHistory,
       onAssistantText: (aTxt, isDone) => {
         setToolActivity(false);
-        if (!aEl) {
-          appendMessage('assistant', profile.aiName, aTxt);
-          aEl = $('message-list').lastElementChild;
-        } else {
+        if (!aEl) { appendMessage('assistant', profile.aiName, aTxt); aEl = $('message-list').lastElementChild; }
+        else {
           const b = aEl.querySelector('.msg-body');
           b.innerHTML = formatRichMessageHtml(aTxt);
-          if (window.renderMathInElement) {
-            window.renderMathInElement(b, {
-              delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
-              throwOnError: false
-            });
-          }
+          if (window.renderMathInElement) window.renderMathInElement(b, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
         }
         if (isDone && aTxt) conversationHistory.push({ role: 'assistant', content: aTxt });
       },
@@ -310,11 +296,7 @@ async function handleUserQuery(userText, isInternalScan = false) {
     setToolActivity(false);
   } catch {
     setToolActivity(false);
-    const resp = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: conversationHistory, profile })
-    });
+    const resp = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: conversationHistory, profile }) });
     const data = await resp.json().catch(() => ({}));
     const fb = data.reply || (profile.languageCode === 'en' ? 'Connection issue. Please try again.' : 'कनेक्शन में दिक्कत आई, दोबारा कोशिश करें।');
     appendMessage('assistant', profile.aiName, fb, !data.reply);
@@ -324,64 +306,32 @@ async function handleUserQuery(userText, isInternalScan = false) {
 
 function setToolActivity(v, t = '') { $('tool-activity-text').textContent = t; $('tool-activity-bar').classList.toggle('hidden', !v); }
 function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-
-function splitCells(line) {
-  return line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-}
-
-function isSeparatorRow(line) {
-  const cells = splitCells(line);
-  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
-}
+function splitCells(line) { return line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()); }
+function isSeparatorRow(line) { const c = splitCells(line); return c.length >= 2 && c.every((x) => /^:?-{2,}:?$/.test(x)); }
 
 function formatRichMessageHtml(raw) {
   const math = [];
   let txt = String(raw).replace(/\$\$([\s\S]+?)\$\$|\$([^\n$]+?)\$/g, (m) => `@@M${math.push(m) - 1}@@`);
   const fmt = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/@@M(\d+)@@/g, (_, i) => math[Number(i)]);
-
   const lines = txt.split(/\r?\n/);
   let html = '', ul = false, i = 0;
 
   while (i < lines.length) {
     const line = lines[i].trim();
-    if (!line) {
-      if (ul) { html += '</ul>'; ul = false; }
-      i++;
-      continue;
-    }
-
+    if (!line) { if (ul) { html += '</ul>'; ul = false; } i++; continue; }
     if (line.includes('|') && i + 1 < lines.length && isSeparatorRow(lines[i + 1].trim())) {
       if (ul) { html += '</ul>'; ul = false; }
-      const headers = splitCells(line);
-      i += 2;
+      const headers = splitCells(line); i += 2;
       const rows = [];
-      while (i < lines.length && lines[i].trim().includes('|') && !isSeparatorRow(lines[i].trim())) {
-        rows.push(splitCells(lines[i].trim()));
-        i++;
-      }
-      html += '<div class="msg-table-wrap"><table class="msg-table"><thead><tr>';
-      headers.forEach((h) => { html += `<th>${fmt(h)}</th>`; });
-      html += '</tr></thead><tbody>';
-      rows.forEach((r) => {
-        html += '<tr>';
-        r.forEach((c) => { html += `<td>${fmt(c)}</td>`; });
-        html += '</tr>';
-      });
-      html += '</tbody></table></div>';
+      while (i < lines.length && lines[i].trim().includes('|') && !isSeparatorRow(lines[i].trim())) { rows.push(splitCells(lines[i].trim())); i++; }
+      html += '<div class="msg-table-wrap"><table class="msg-table"><thead><tr>' + headers.map((h) => `<th>${fmt(h)}</th>`).join('') + '</tr></thead><tbody>' + rows.map((r) => '<tr>' + r.map((c) => `<td>${fmt(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>';
       continue;
     }
-
     const bm = line.match(/^[-•*]\s+(.*)$/);
-    if (bm) {
-      if (!ul) { html += '<ul class="msg-list">'; ul = true; }
-      html += `<li>${fmt(bm[1])}</li>`;
-    } else {
-      if (ul) { html += '</ul>'; ul = false; }
-      html += `<p>${fmt(line)}</p>`;
-    }
+    if (bm) { if (!ul) { html += '<ul class="msg-list">'; ul = true; } html += `<li>${fmt(bm[1])}</li>`; }
+    else { if (ul) { html += '</ul>'; ul = false; } html += `<p>${fmt(line)}</p>`; }
     i++;
   }
-
   return (ul ? html + '</ul>' : html) || `<p>${fmt(raw)}</p>`;
 }
 
@@ -391,12 +341,7 @@ function appendMessage(role, sender, text, isAlert = false) {
   const body = document.createElement('div');
   body.className = 'msg-body';
   body.innerHTML = formatRichMessageHtml(text);
-  if (window.renderMathInElement) {
-    window.renderMathInElement(body, {
-      delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
-      throwOnError: false
-    });
-  }
+  if (window.renderMathInElement) window.renderMathInElement(body, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
   card.innerHTML = `<span class="msg-meta">${esc(sender)}</span>`;
   card.appendChild(body);
   $('message-list').appendChild(card);
