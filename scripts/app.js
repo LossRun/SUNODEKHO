@@ -1,6 +1,7 @@
 import { getProfile, saveProfile, getMemoryStore, clearAllLocalData, executeClientTool } from './tools.js';
 import { runCameraScan, stopCamera, toggleTorch, captureImmediately, isCameraOpen } from './vision.js';
-import { startAlwaysOnListener, stopAlwaysOnListener, speakText, stopSpeaking, isAssistantSpeaking, getBcp47 } from './audio-vad.js';
+import { startAlwaysOnListener, stopAlwaysOnListener, stopSpeaking, isAssistantSpeaking, getBcp47 } from './audio-vad.js';
+import { runLiveBurst } from './gemini-live.js';
 
 const LANGUAGES = [
   { code: 'hi', native: 'हिन्दी', latin: 'Hindi' }, { code: 'en', native: 'English', latin: 'English' },
@@ -130,10 +131,7 @@ function enterWorkspace() {
     onLiveToolCall: (name, args) => executeClientTool(name, args, {
       onRenameAI: (n) => refreshIdentityUI({ ...getProfile(), aiName: n }),
       onMemoryUpdated: refreshSavedMemoryDrawer,
-      onActivateCamera: (m, s) => runCameraScan(m, s, (h) => speakText(h, getProfile(), updateVoiceUIState))
-    }),
-    onStateChange: updateVoiceUIState
-  });
+      onActivateCamera: (m, s) => runCameraScan(m, s, (h) => 
 }
 
 function refreshIdentityUI(p = getProfile()) {
@@ -159,12 +157,12 @@ async function triggerDirectCameraScan(mode = 'ocr_document') {
   const p = getProfile();
   $('welcome-hero').classList.add('hidden');
   setToolActivity(true, p.languageCode === 'en' ? 'Opening camera...' : 'कैमरा खुल रहा है...');
-  const scan = await runCameraScan(mode, 10, (hint) => speakText(hint, p, updateVoiceUIState));
+  const scan = await runCameraScan(mode, 10, (hint) => 
   if (!scan?.success) {
     setToolActivity(false);
     const msg = scan?.error || (p.languageCode === 'en' ? 'Camera could not start.' : 'कैमरा चालू नहीं हो सका।');
     appendMessage('assistant', p.aiName, msg, true);
-    speakText(msg, p, updateVoiceUIState);
+    
     return;
   }
   await handleUserQuery(`Camera scan result (${scan.provider || 'vision'}): ${scan.analysis}`, true);
@@ -234,7 +232,7 @@ function bindWorkspaceEvents() {
   $('clear-all-data-btn').addEventListener('click', () => {
     clearAllLocalData(); conversationHistory = []; $('message-list').innerHTML = ''; $('welcome-hero').classList.remove('hidden');
     refreshSavedMemoryDrawer(); closeD();
-    speakText('डेटा हटा दिया गया है।', getProfile(), updateVoiceUIState);
+    
   });
 }
 
@@ -260,7 +258,7 @@ async function handleUserQuery(userText, isInternalScan = false) {
     const nowStr = new Intl.DateTimeFormat("hi-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true }).format(new Date());
     const ans = "अभी **" + nowStr + "** हो रहे हैं।";
     appendMessage("assistant", p.aiName, ans);
-    speakText(ans, p, updateVoiceUIState);
+    
     return;
   }
 
@@ -279,41 +277,48 @@ async function handleUserQuery(userText, isInternalScan = false) {
   try {
     let steps = 0, finalReply = '';
     while (steps++ < 4) {
-      const resp = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'chat', messages: conversationHistory, profile, savedMemory, needsWebSearch: /(मौसम|बारिश|weather|rain|aqi|हवा|news|खबर|समाचार|score|price|आज|कल|परसों|forecast)/i.test(clean) })
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || 'Network error');
-      if (data.toolCalls?.length) {
-        conversationHistory.push(data.rawAssistantMessage || { role: 'assistant', content: data.reply || '' });
-        for (const call of data.toolCalls) {
-          setToolActivity(true, call.name);
-          const out = await executeClientTool(call.name, call.arguments, {
-            onRenameAI: (n) => refreshIdentityUI({ ...getProfile(), aiName: n }),
-            onMemoryUpdated: refreshSavedMemoryDrawer,
-            onActivateCamera: (m, s) => runCameraScan(m, s, (h) => speakText(h, profile, updateVoiceUIState))
-          });
-          conversationHistory.push({ role: 'tool', tool_call_id: call.id, name: call.name, content: JSON.stringify(out) });
+      let aEl = null;
+    await runLiveBurst({
+      textPrompt: clean,
+      profile,
+      savedMemory,
+      recentHistory: conversationHistory,
+      onAssistantText: (aTxt, isDone) => {
+        setToolActivity(false);
+        if (!aEl) {
+          appendMessage('assistant', profile.aiName, aTxt);
+          aEl = $('message-list').lastElementChild;
+        } else {
+          const b = aEl.querySelector('.msg-body');
+          b.innerHTML = formatRichMessageHtml(aTxt);
+          if (window.renderMathInElement) {
+            window.renderMathInElement(b, {
+              delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
+              throwOnError: false
+            });
+          }
         }
-        continue;
-      }
-      finalReply = data.reply || '';
-      if (finalReply) conversationHistory.push({ role: 'assistant', content: finalReply });
-      break;
-    }
-
+        if (isDone && aTxt) conversationHistory.push({ role: 'assistant', content: aTxt });
+      },
+      onToolCall: (name, args) => executeClientTool(name, args, {
+        onRenameAI: (n) => refreshIdentityUI({ ...getProfile(), aiName: n }),
+        onMemoryUpdated: refreshSavedMemoryDrawer,
+        onActivateCamera: (m, s) => runCameraScan(m, s)
+      }),
+      onStateChange: updateVoiceUIState
+    });
     setToolActivity(false);
-    if (finalReply) {
-      appendMessage('assistant', profile.aiName, finalReply, /सावधान|फ़र्ज़ी|फर्जी|scam|expired|समाप्त|warning/i.test(finalReply));
-      speakText(finalReply, profile, updateVoiceUIState);
-    }
   } catch {
     setToolActivity(false);
-    const fb = profile.languageCode === 'en' ? 'Network error. Please try again.' : 'नेटवर्क में दिक्कत आई, दोबारा कोशिश करें।';
-    appendMessage('assistant', profile.aiName, fb, true);
-    speakText(fb, profile, updateVoiceUIState);
+    const resp = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: conversationHistory, profile })
+    });
+    const data = await resp.json().catch(() => ({}));
+    const fb = data.reply || (profile.languageCode === 'en' ? 'Connection issue. Please try again.' : 'कनेक्शन में दिक्कत आई, दोबारा कोशिश करें।');
+    appendMessage('assistant', profile.aiName, fb, !data.reply);
+    if (data.reply) conversationHistory.push({ role: 'assistant', content: data.reply });
   } finally { isProcessingTurn = false; }
 }
 

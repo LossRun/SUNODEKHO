@@ -5,7 +5,7 @@ let isBusyTurn = false;
 let audioCtx = null;
 let micStream = null;
 let processorNode = null;
-let ringBuffer = []; // ~1.0s pre-buffer of 16kHz Int16 PCM chunks
+let ringBuffer = [];
 let activePcmChunks = [];
 let speechActive = false;
 let silenceStart = 0;
@@ -17,26 +17,11 @@ const LANG_BCP47 = {
 };
 
 export const getBcp47 = (code) => LANG_BCP47[code] || 'hi-IN';
-export const isAssistantSpeaking = () => isLivePlaying() || window.speechSynthesis?.speaking;
+export const isAssistantSpeaking = () => isLivePlaying();
 
 export function stopSpeaking(onStateChange) {
   stopLivePlayback(onStateChange, isListening);
-  if (window.speechSynthesis) {
-    try { window.speechSynthesis.cancel(); } catch (_) {}
-  }
   isBusyTurn = false;
-}
-
-export function speakText(text, profile = {}, onStateChange = null) {
-  const clean = String(text || '').replace(/[*#_`~>|]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!clean || !window.speechSynthesis) return;
-  window.speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(clean);
-  u.lang = getBcp47(profile.languageCode);
-  if (typeof onStateChange === 'function') onStateChange('speaking');
-  u.onend = () => { if (typeof onStateChange === 'function') onStateChange(isListening ? 'listening' : 'muted'); };
-  u.onerror = u.onend;
-  window.speechSynthesis.speak(u);
 }
 
 function downsampleTo16kInt16(float32, inputRate) {
@@ -65,7 +50,7 @@ export async function startAlwaysOnListener({
   onLiveUserTranscript,
   onLiveAssistantText,
   onLiveToolCall,
-  onFallbackAudio,
+  onLiveError,
   onStateChange
 }) {
   if (isListening) {
@@ -88,7 +73,7 @@ export async function startAlwaysOnListener({
     const source = audioCtx.createMediaStreamSource(micStream);
     processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
     const sampleRate = audioCtx.sampleRate;
-    const RMS_THRESHOLD = 0.022; // Local noise gate (zero API calls below this)
+    const RMS_THRESHOLD = 0.022;
 
     processorNode.onaudioprocess = (e) => {
       if (!isListening || isBusyTurn || isLivePlaying()) return;
@@ -105,7 +90,7 @@ export async function startAlwaysOnListener({
       if (rms > RMS_THRESHOLD) {
         if (!speechActive) {
           speechActive = true;
-          activePcmChunks = [...ringBuffer]; // Include ~1s pre-speech audio so first syllable is never cut
+          activePcmChunks = [...ringBuffer];
           ringBuffer = [];
         }
         activePcmChunks.push(b64);
@@ -119,7 +104,7 @@ export async function startAlwaysOnListener({
           const burstChunks = [...activePcmChunks];
           activePcmChunks = [];
           if (burstChunks.length >= 4) {
-            dispatchLiveSpeechBurst(burstChunks, {
+            dispatchSingleLiveSession(burstChunks, {
               getProfile,
               getMemoryStore,
               getRecentHistory,
@@ -127,14 +112,14 @@ export async function startAlwaysOnListener({
               onLiveUserTranscript,
               onLiveAssistantText,
               onLiveToolCall,
-              onFallbackAudio,
+              onLiveError,
               onStateChange
             });
           }
         }
       } else {
         ringBuffer.push(b64);
-        if (ringBuffer.length > 5) ringBuffer.shift(); // Keep ~1.0s rolling pre-buffer locally
+        if (ringBuffer.length > 5) ringBuffer.shift();
       }
     };
 
@@ -146,7 +131,7 @@ export async function startAlwaysOnListener({
   }
 }
 
-async function dispatchLiveSpeechBurst(pcmChunks, hooks) {
+async function dispatchSingleLiveSession(pcmChunks, hooks) {
   isBusyTurn = true;
   if (typeof hooks.onLiveTurnStart === 'function') hooks.onLiveTurnStart();
   try {
@@ -160,10 +145,8 @@ async function dispatchLiveSpeechBurst(pcmChunks, hooks) {
       onToolCall: hooks.onLiveToolCall,
       onStateChange: hooks.onStateChange
     });
-  } catch (_) {
-    if (typeof hooks.onFallbackAudio === 'function') {
-      await hooks.onFallbackAudio(pcmChunks);
-    }
+  } catch (err) {
+    if (typeof hooks.onLiveError === 'function') hooks.onLiveError(err);
   } finally {
     isBusyTurn = false;
     if (typeof hooks.onStateChange === 'function' && !isLivePlaying()) {
