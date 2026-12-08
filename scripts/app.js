@@ -55,9 +55,7 @@ document.addEventListener('DOMContentLoaded', () => {
   saved.onboarded ? enterWorkspace() : (showView('onboarding'), applyTranslations(saved.languageCode));
 });
 
-function initTheme() {
-  document.documentElement.setAttribute('data-theme', localStorage.getItem('dekhosuno_theme') || 'light');
-}
+function initTheme() { document.documentElement.setAttribute('data-theme', localStorage.getItem('dekhosuno_theme') || 'light'); }
 function toggleTheme() {
   const next = (document.documentElement.getAttribute('data-theme') || 'light') === 'light' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', next);
@@ -79,11 +77,13 @@ function renderLanguageGrid() {
     applyTranslations(draftProfile.languageCode);
   }));
 }
+
 function applyTranslations(code) {
   const dict = code === 'en' ? UI_STRINGS.en : UI_STRINGS.hi;
   document.querySelectorAll('[data-i18n]').forEach((el) => { if (dict[el.dataset.i18n]) el.textContent = dict[el.dataset.i18n]; });
   updateStepUI();
 }
+
 function updateStepUI() {
   document.querySelectorAll('.onboard-step').forEach((s) => s.classList.toggle('active', Number(s.dataset.step) === currentStep));
   $('onboard-progress').style.width = `${currentStep * 20}%`;
@@ -91,10 +91,18 @@ function updateStepUI() {
   const name = $('ai-name-input').value.trim() || draftProfile.aiName || 'DekhoSuno';
   $('onboard-next-btn').textContent = currentStep === 5 ? (draftProfile.languageCode === 'en' ? `Start Using ${name} →` : `${name} शुरू करें →`) : (draftProfile.languageCode === 'en' ? 'Continue →' : 'आगे बढ़ें →');
 }
+
 function finishOnboarding() {
-  saveProfile({ ...draftProfile, aiName: $('ai-name-input').value.trim() || draftProfile.aiName || 'DekhoSuno', userName: $('user-name-input').value.trim(), city: $('user-city-input').value.trim(), onboarded: true });
+  saveProfile({
+    ...draftProfile,
+    aiName: $('ai-name-input').value.trim() || draftProfile.aiName || 'DekhoSuno',
+    userName: $('user-name-input').value.trim(),
+    city: $('user-city-input').value.trim(),
+    onboarded: true
+  });
   enterWorkspace();
 }
+
 function bindOnboardingEvents() {
   $('onboard-theme-btn').addEventListener('click', toggleTheme);
   $('onboard-skip-btn').addEventListener('click', finishOnboarding);
@@ -114,76 +122,161 @@ function enterWorkspace() {
   applyTranslations(p.languageCode); refreshIdentityUI(p); refreshSavedMemoryDrawer(); showView('home');
   if (micEnabled) startAlwaysOnListener({ getProfile, onTranscript: handleUserQuery, onStateChange: updateVoiceUIState });
 }
+
 function refreshIdentityUI(p = getProfile()) {
-  $('header-ai-name').textContent = p.aiName || 'DekhoSuno'; $('drawer-ai-name').value = p.aiName || 'DekhoSuno';
+  $('header-ai-name').textContent = p.aiName || 'DekhoSuno';
+  $('drawer-ai-name').value = p.aiName || 'DekhoSuno';
   const who = p.userName ? ` ${p.userName}` : '';
   $('welcome-greeting').textContent = p.languageCode === 'en' ? `Namaste${who}, I am ${p.aiName}.` : `नमस्ते${who}, मैं ${p.aiName} हूँ।`;
-  $('welcome-subtitle').textContent = p.languageCode === 'en' ? 'Speak freely or choose an option below—I am listening.' : 'बोलिए या नीचे से चुनिए—मैं सुन रहा हूँ।';
+  $('welcome-subtitle').textContent = p.languageCode === 'en' ? 'Speak or pick an action below.' : 'बोलें या नीचे से कोई विकल्प चुनें।';
 }
+
 function updateVoiceUIState(state) {
   const p = getProfile(), en = p.languageCode === 'en';
-  $('voice-orb').classList.toggle('listening', state === 'listening'); $('voice-orb').classList.toggle('speaking', state === 'speaking');
-  $('mic-status-dot').classList.toggle('live', state === 'listening'); $('mic-status-dot').classList.toggle('busy', state === 'speaking');
+  $('voice-orb')?.classList.toggle('listening', state === 'listening');
+  $('voice-orb')?.classList.toggle('speaking', state === 'speaking');
+  $('mic-status-dot').classList.toggle('live', state === 'listening');
+  $('mic-status-dot').classList.toggle('busy', state === 'speaking');
   $('dock-mic-btn').classList.toggle('muted', state === 'muted');
+  $('dock-mic-btn').classList.toggle('speaking', state === 'speaking');
   $('mic-state-label').textContent = state === 'speaking' ? (en ? 'Speaking' : 'बोल रहा हूँ') : state === 'muted' ? (en ? 'Muted' : 'बंद है') : (en ? 'Listening' : 'सुन रहा हूँ');
   $('type-stop-icon').textContent = state === 'speaking' ? '⏹️' : '⌨️';
   $('type-stop-label').textContent = state === 'speaking' ? (en ? 'Stop' : 'रुकें') : (en ? 'Type' : 'लिखें');
 }
+
+async function triggerDirectCameraScan(mode = 'ocr_document') {
+  const p = getProfile();
+  $('welcome-hero').classList.add('hidden');
+  setToolActivity(true, p.languageCode === 'en' ? 'Opening camera...' : 'कैमरा खुल रहा है...');
+  const scan = await runCameraScan(mode, 10, (hint) => speakText(hint, p, updateVoiceUIState));
+  if (!scan?.success) {
+    setToolActivity(false);
+    const msg = scan?.error || (p.languageCode === 'en' ? 'Camera could not start.' : 'कैमरा चालू नहीं हो सका।');
+    appendMessage('assistant', p.aiName, msg, true);
+    speakText(msg, p, updateVoiceUIState);
+    return;
+  }
+  await handleUserQuery(`Camera scan result (${scan.provider || 'vision'}): ${scan.analysis}`, true);
+}
+
 function bindWorkspaceEvents() {
   $('home-theme-btn').addEventListener('click', toggleTheme);
+
   document.querySelectorAll('.quick-card').forEach((c) => c.addEventListener('click', () => {
     const a = c.dataset.action, p = getProfile();
-    if (a === 'scan_medicine') handleUserQuery('कृपया कैमरा खोलकर यह दवाई या कागज़ पढ़िए और बताइए।');
-    else if (a === 'kahaan_rakha') handleUserQuery('मेरी रखी हुई चीज़ों की सूची दिखाएं या बताएं मैंने क्या कहाँ रखा है।');
+    if (a === 'scan_medicine') triggerDirectCameraScan('expiry_label');
+    else if (a === 'kahaan_rakha') handleUserQuery('मैंने क्या-क्या कहाँ रखा है या सेव किया है, बताएं।');
     else if (a === 'scam_check') { $('text-input-bar').classList.remove('hidden'); $('chat-text-input').placeholder = 'संदिग्ध SMS या लिंक यहाँ पेस्ट करें...'; $('chat-text-input').focus(); }
-    else if (a === 'weather_aqi') handleUserQuery(`आज ${p.city || 'मेरे शहर'} में मौसम और हवा (AQI) कैसी है? क्या बाहर टहलना सुरक्षित है?`);
+    else if (a === 'weather_aqi') handleUserQuery(`आज ${p.city || 'Noida'} में मौसम और AQI कैसा है?`);
   }));
-  $('dock-camera-btn').addEventListener('click', () => isCameraOpen() ? stopCamera('user_closed') : handleUserQuery('कैमरा खोलकर सामने जो है उसे पढ़कर या पहचान कर बताइए।'));
+
+  $('dock-camera-btn').addEventListener('click', () => {
+    if (isCameraOpen()) stopCamera('user_closed');
+    else triggerDirectCameraScan('ocr_document');
+  });
+
   $('close-camera-btn').addEventListener('click', () => stopCamera('user_closed'));
   $('torch-toggle-btn').addEventListener('click', () => toggleTorch());
-  $('capture-now-btn').addEventListener('click', () => captureImmediately('ocr_document'));
-  $('dock-mic-btn').addEventListener('click', () => { micEnabled = !micEnabled; micEnabled ? startAlwaysOnListener({ getProfile, onTranscript: handleUserQuery, onStateChange: updateVoiceUIState }) : (stopSpeaking(), stopAlwaysOnListener(updateVoiceUIState)); });
-  $('dock-type-stop-btn').addEventListener('click', () => { if (isAssistantSpeaking()) return stopSpeaking(updateVoiceUIState); $('text-input-bar').classList.toggle('hidden'); if (!$('text-input-bar').classList.contains('hidden')) $('chat-text-input').focus(); });
-  const sendText = () => { const v = $('chat-text-input').value.trim(); if (!v) return; $('chat-text-input').value = ''; $('text-input-bar').classList.add('hidden'); handleUserQuery(v); };
+  $('capture-now-btn').addEventListener('click', async () => {
+    const p = getProfile();
+    setToolActivity(true, p.languageCode === 'en' ? 'Reading photo...' : 'फ़ोटो पढ़ रहा हूँ...');
+    const scan = await captureImmediately('ocr_document');
+    if (scan?.success) await handleUserQuery(`Camera scan result (${scan.provider || 'vision'}): ${scan.analysis}`, true);
+    else setToolActivity(false);
+  });
+
+  $('dock-mic-btn').addEventListener('click', () => {
+    micEnabled = !micEnabled;
+    if (micEnabled) startAlwaysOnListener({ getProfile, onTranscript: handleUserQuery, onStateChange: updateVoiceUIState });
+    else { stopSpeaking(); stopAlwaysOnListener(updateVoiceUIState); }
+  });
+
+  $('dock-type-stop-btn').addEventListener('click', () => {
+    if (isAssistantSpeaking()) return stopSpeaking(updateVoiceUIState);
+    $('text-input-bar').classList.toggle('hidden');
+    if (!$('text-input-bar').classList.contains('hidden')) $('chat-text-input').focus();
+  });
+
+  const sendText = () => {
+    const v = $('chat-text-input').value.trim();
+    if (!v) return;
+    $('chat-text-input').value = '';
+    $('text-input-bar').classList.add('hidden');
+    handleUserQuery(v);
+  };
   $('send-text-btn').addEventListener('click', sendText);
   $('chat-text-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendText(); });
+
   const drawer = $('settings-drawer'), openD = () => { refreshSavedMemoryDrawer(); drawer.classList.remove('hidden'); }, closeD = () => drawer.classList.add('hidden');
-  $('menu-drawer-btn').addEventListener('click', openD); $('ai-identity-pill').addEventListener('click', openD); $('close-drawer-btn').addEventListener('click', closeD);
+  $('menu-drawer-btn').addEventListener('click', openD);
+  $('ai-identity-pill').addEventListener('click', openD);
+  $('close-drawer-btn').addEventListener('click', closeD);
   drawer.addEventListener('click', (e) => { if (e.target === drawer) closeD(); });
-  $('save-ai-name-btn').addEventListener('click', () => { const v = $('drawer-ai-name').value.trim(); if (!v) return; refreshIdentityUI(saveProfile({ aiName: v })); closeD(); });
-  $('reopen-onboard-btn').addEventListener('click', () => { closeD(); currentStep = 1; draftProfile = getProfile(); renderLanguageGrid(); updateStepUI(); showView('onboarding'); });
-  $('clear-all-data-btn').addEventListener('click', () => { clearAllLocalData(); conversationHistory = []; $('message-list').innerHTML = ''; $('welcome-hero').classList.remove('hidden'); refreshSavedMemoryDrawer(); closeD(); speakText('सारा डेटा सुरक्षित रूप से मिटा दिया गया है।', getProfile(), updateVoiceUIState); });
+
+  $('save-ai-name-btn').addEventListener('click', () => {
+    const v = $('drawer-ai-name').value.trim();
+    if (!v) return;
+    refreshIdentityUI(saveProfile({ aiName: v }));
+    closeD();
+  });
+
+  $('reopen-onboard-btn').addEventListener('click', () => {
+    closeD(); currentStep = 1; draftProfile = getProfile(); renderLanguageGrid(); updateStepUI(); showView('onboarding');
+  });
+
+  $('clear-all-data-btn').addEventListener('click', () => {
+    clearAllLocalData(); conversationHistory = []; $('message-list').innerHTML = ''; $('welcome-hero').classList.remove('hidden');
+    refreshSavedMemoryDrawer(); closeD();
+    speakText('सारा डेटा मिटा दिया गया है।', getProfile(), updateVoiceUIState);
+  });
 }
+
 function refreshSavedMemoryDrawer() {
   const entries = Object.entries(getMemoryStore().kahaan_rakha || {});
   $('saved-count-badge').textContent = String(entries.length);
-  $('saved-items-list').innerHTML = entries.length ? entries.map(([k, v]) => `<li><strong>${esc(v.item || k)}</strong>: ${esc(v.location)}<br/><small style="color:var(--text-secondary)">${esc(v.saved_at || '')}</small></li>`).join('') : '<li>अभी तक कोई चीज़ सेव नहीं की गई है।</li>';
+  $('saved-items-list').innerHTML = entries.length
+    ? entries.map(([k, v]) => `<li><strong>${esc(v.item || k)}</strong>: ${esc(v.location)}<br/><small style="color:var(--text-secondary)">${esc(v.saved_at || '')}</small></li>`).join('')
+    : '<li>अभी तक कोई चीज़ सेव नहीं की गई है।</li>';
 }
-async function handleUserQuery(userText) {
+
+async function handleUserQuery(userText, isInternalScan = false) {
   const clean = (userText || '').trim();
   if (!clean) return;
   if (/^(रुकें?|रुको|चुप|stop|ruko|quiet)$/i.test(clean)) return stopSpeaking(updateVoiceUIState);
   if (/^(कैमरा बंद|camera band|close camera)$/i.test(clean)) return stopCamera('voice_closed');
-  if (/^(टॉर्च चलाओ|torch on|flashlight on)$/i.test(clean)) return void (await toggleTorch());
+  if (/^(टॉर्च चलाओ|टॉर्च ऑन|torch on|flashlight on)$/i.test(clean)) return void (await toggleTorch());
+
   if (isProcessingTurn) return;
   isProcessingTurn = true;
+
   const profile = getProfile();
+  const savedMemory = getMemoryStore();
   $('welcome-hero').classList.add('hidden');
-  appendMessage('user', profile.userName || 'आप', clean);
+  appendMessage('user', profile.userName || 'आप', isInternalScan ? '📷 कैमरा से स्कैन किया गया' : clean);
   conversationHistory.push({ role: 'user', content: clean });
-  if (conversationHistory.length > 14) conversationHistory = conversationHistory.slice(-14);
+  if (conversationHistory.length > 16) conversationHistory = conversationHistory.slice(-16);
+
   setToolActivity(true, profile.languageCode === 'en' ? 'Thinking...' : 'सोच रहा हूँ...');
+
   try {
     let steps = 0, finalReply = '';
     while (steps++ < 4) {
-      const resp = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'chat', messages: conversationHistory, profile, fastRoute: clean.length < 25 && steps === 1 }) });
+      const resp = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'chat', messages: conversationHistory, profile, savedMemory, fastRoute: clean.length < 20 && steps === 1 })
+      });
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || 'Network error');
       if (data.toolCalls?.length) {
         conversationHistory.push(data.rawAssistantMessage || { role: 'assistant', content: data.reply || '' });
         for (const call of data.toolCalls) {
           setToolActivity(true, call.name);
-          const out = await executeClientTool(call.name, call.arguments, { onRenameAI: (n) => refreshIdentityUI({ ...getProfile(), aiName: n }), onMemoryUpdated: refreshSavedMemoryDrawer, onActivateCamera: (m, s) => runCameraScan(m, s, (h) => speakText(h, profile, updateVoiceUIState)) });
+          const out = await executeClientTool(call.name, call.arguments, {
+            onRenameAI: (n) => refreshIdentityUI({ ...getProfile(), aiName: n }),
+            onMemoryUpdated: refreshSavedMemoryDrawer,
+            onActivateCamera: (m, s) => runCameraScan(m, s, (h) => speakText(h, profile, updateVoiceUIState))
+          });
           conversationHistory.push({ role: 'tool', tool_call_id: call.id, name: call.name, content: JSON.stringify(out) });
         }
         continue;
@@ -192,6 +285,7 @@ async function handleUserQuery(userText) {
       if (finalReply) conversationHistory.push({ role: 'assistant', content: finalReply });
       break;
     }
+
     setToolActivity(false);
     if (finalReply) {
       appendMessage('assistant', profile.aiName, finalReply, /सावधान|फ़र्ज़ी|फर्जी|scam|expired|समाप्त|warning/i.test(finalReply));
@@ -199,13 +293,15 @@ async function handleUserQuery(userText) {
     }
   } catch {
     setToolActivity(false);
-    const fb = profile.languageCode === 'en' ? 'Sorry, brief network issue. Please try again.' : 'माफ़ कीजिए, नेटवर्क में थोड़ी दिक्कत आई। कृपया दोबारा बोलें।';
+    const fb = profile.languageCode === 'en' ? 'Network error. Please try again.' : 'नेटवर्क में दिक्कत आई, दोबारा कोशिश करें।';
     appendMessage('assistant', profile.aiName, fb, true);
     speakText(fb, profile, updateVoiceUIState);
   } finally { isProcessingTurn = false; }
 }
+
 function setToolActivity(v, t = '') { $('tool-activity-text').textContent = t; $('tool-activity-bar').classList.toggle('hidden', !v); }
 function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
 function formatRichMessageHtml(raw) {
   const math = [];
   let txt = String(raw).replace(/\$\$([\s\S]+?)\$\$|\$([^\n$]+?)\$/g, (m) => `@@M${math.push(m) - 1}@@`).replace(/\s+-\s+(\*\*|[-•*])/g, '\n$1');
@@ -220,6 +316,7 @@ function formatRichMessageHtml(raw) {
   }
   return (ul ? html + '</ul>' : html) || `<p>${fmt(raw)}</p>`;
 }
+
 function appendMessage(role, sender, text, isAlert = false) {
   const card = document.createElement('article');
   card.className = `msg-card ${role}${isAlert ? ' alert' : ''}`;
