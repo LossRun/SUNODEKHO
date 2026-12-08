@@ -598,7 +598,7 @@ async function handleUserQuery(userText) {
     if (finalReply) {
       const isWarning = /सावधान|फ़र्ज़ी|फर्जी|scam|expired|समाप्त|खराब|warning/i.test(finalReply);
       appendMessage('assistant', profile.aiName, finalReply, isWarning);
-      speakText(finalReply, profile, updateVoiceUIState);
+      speakText(finalReply, profile, updateVoiceUIState, { getProfile, onTranscript: (t) => handleUserQuery(t), onStateChange: updateVoiceUIState });
     }
   } catch (err) {
     setToolActivity(false);

@@ -1,6 +1,9 @@
 let isListening = false;
 let isSpeaking = false;
+let cooldownUntil = 0;
+let lastSpokenText = '';
 let recognition = null;
+let restartTimer = null;
 let audioCtx = null;
 let analyser = null;
 let micStream = null;
@@ -37,6 +40,47 @@ export function isAssistantSpeaking() {
   return isSpeaking;
 }
 
+function pauseRecognitionHardware() {
+  clearTimeout(restartTimer);
+  if (recognition) {
+    try {
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      recognition.abort();
+    } catch (_) {}
+    recognition = null;
+  }
+}
+
+function resumeRecognitionHardware(getProfile, onTranscript, onStateChange) {
+  if (!isListening || isSpeaking) return;
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SpeechRec) {
+    startNativeSpeechLoop(SpeechRec, getProfile, onTranscript, onStateChange);
+  }
+}
+
+function isSelfEcho(transcript) {
+  if (!lastSpokenText || !transcript) return false;
+  const norm = (s) =>
+    s
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const heard = norm(transcript);
+  const spoken = norm(lastSpokenText);
+  if (heard.length < 4) return false;
+  if (spoken.includes(heard)) return true;
+
+  const heardWords = heard.split(' ');
+  const spokenSet = new Set(spoken.split(' '));
+  const overlap = heardWords.filter((w) => spokenSet.has(w)).length;
+  return heardWords.length >= 3 && overlap / heardWords.length >= 0.7;
+}
+
 /**
  * Stops any ongoing TTS speech immediately ("Ruko" / Stop command).
  */
@@ -47,14 +91,17 @@ export function stopSpeaking(onStateChange) {
     } catch (_) {}
   }
   isSpeaking = false;
-  if (typeof onStateChange === 'function') onStateChange('listening');
+  cooldownUntil = performance.now() + 300;
+  if (typeof onStateChange === 'function') {
+    onStateChange(isListening ? 'listening' : 'muted');
+  }
 }
 
 /**
- * Speaks response aloud in the user's chosen Indian language, adjusting speed for 60+ Seniors,
- * while temporarily muting self-echo on the microphone.
+ * Speaks response aloud while physically aborting mic recognition until
+ * speech + 550ms room-echo tail completes.
  */
-export function speakText(text, profile = {}, onStateChange = null) {
+export function speakText(text, profile = {}, onStateChange = null, listenerHooks = null) {
   if (!text) return;
   stopSpeaking();
 
@@ -63,7 +110,14 @@ export function speakText(text, profile = {}, onStateChange = null) {
     .replace(/\s+/g, ' ')
     .trim();
 
+  lastSpokenText = cleanText;
+
   if (!window.speechSynthesis) return;
+
+  // 1. Physically shut off SpeechRecognition before speaker plays a single syllable
+  isSpeaking = true;
+  pauseRecognitionHardware();
+  if (typeof onStateChange === 'function') onStateChange('speaking');
 
   const utter = new SpeechSynthesisUtterance(cleanText);
   const targetLang = getBcp47(profile.languageCode);
@@ -73,33 +127,41 @@ export function speakText(text, profile = {}, onStateChange = null) {
 
   const voices = window.speechSynthesis.getVoices();
   const preferredVoice =
-    voices.find((v) => v.lang.toLowerCase().startsWith(targetLang.toLowerCase()) && /swara|lekha|heera|neural|india/i.test(v.name)) ||
+    voices.find(
+      (v) =>
+        v.lang.toLowerCase().startsWith(targetLang.toLowerCase()) &&
+        /swara|lekha|heera|neural|india/i.test(v.name)
+    ) ||
     voices.find((v) => v.lang.toLowerCase().startsWith(targetLang.slice(0, 2).toLowerCase()));
 
   if (preferredVoice) utter.voice = preferredVoice;
 
-  utter.onstart = () => {
-    isSpeaking = true;
-    if (typeof onStateChange === 'function') onStateChange('speaking');
+  const finishSpeaking = () => {
+    isSpeaking = false;
+    // 2. 550ms tail guard so speaker reverb fades before mic re-opens
+    cooldownUntil = performance.now() + 550;
+    if (typeof onStateChange === 'function') {
+      onStateChange(isListening ? 'listening' : 'muted');
+    }
+    if (isListening && listenerHooks) {
+      restartTimer = setTimeout(() => {
+        resumeRecognitionHardware(
+          listenerHooks.getProfile,
+          listenerHooks.onTranscript,
+          listenerHooks.onStateChange
+        );
+      }, 550);
+    }
   };
 
-  utter.onend = () => {
-    isSpeaking = false;
-    if (typeof onStateChange === 'function') onStateChange(isListening ? 'listening' : 'muted');
-  };
-
-  utter.onerror = () => {
-    isSpeaking = false;
-    if (typeof onStateChange === 'function') onStateChange(isListening ? 'listening' : 'muted');
-  };
+  utter.onend = finishSpeaking;
+  utter.onerror = finishSpeaking;
 
   window.speechSynthesis.speak(utter);
 }
 
 /**
  * Starts the always-on local VAD listener.
- * Uses native Web SpeechRecognition for 0-cost real-time Hindi/Indic STT where supported,
- * plus a Web Audio API RMS gate + 500ms pre-buffer backed by Groq Whisper STT.
  */
 export async function startAlwaysOnListener({ getProfile, onTranscript, onStateChange }) {
   if (isListening) return;
@@ -117,13 +179,8 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
 
 export function stopAlwaysOnListener(onStateChange) {
   isListening = false;
-  if (recognition) {
-    try {
-      recognition.onend = null;
-      recognition.stop();
-    } catch (_) {}
-    recognition = null;
-  }
+  pauseRecognitionHardware();
+
   if (vadLoopId) {
     cancelAnimationFrame(vadLoopId);
     vadLoopId = null;
@@ -146,7 +203,14 @@ export function stopAlwaysOnListener(onStateChange) {
 
 function startNativeSpeechLoop(SpeechRec, getProfile, onTranscript, onStateChange) {
   const launch = () => {
-    if (!isListening) return;
+    if (!isListening || isSpeaking) return;
+
+    const waitMs = cooldownUntil - performance.now();
+    if (waitMs > 0) {
+      restartTimer = setTimeout(launch, waitMs);
+      return;
+    }
+
     const profile = getProfile();
     recognition = new SpeechRec();
     recognition.lang = getBcp47(profile.languageCode);
@@ -155,21 +219,22 @@ function startNativeSpeechLoop(SpeechRec, getProfile, onTranscript, onStateChang
     recognition.maxAlternatives = 1;
 
     recognition.onresult = (event) => {
-      if (isSpeaking) return;
+      if (isSpeaking || performance.now() < cooldownUntil) return;
       const transcript = event.results?.[0]?.[0]?.transcript?.trim();
-      if (transcript && typeof onTranscript === 'function') {
-        onTranscript(transcript);
+      if (!transcript || isSelfEcho(transcript)) return;
+
+      if (typeof onTranscript === 'function') {
+        onTranscript(transcript, { getProfile, onTranscript, onStateChange });
       }
     };
 
-    recognition.onerror = () => {
-      // Self-healing restart on no-speech or transient network error
-    };
+    recognition.onerror = () => {};
 
     recognition.onend = () => {
-      if (isListening) {
-        setTimeout(launch, 120);
-      } else if (typeof onStateChange === 'function') {
+      recognition = null;
+      if (isListening && !isSpeaking) {
+        restartTimer = setTimeout(launch, 160);
+      } else if (!isListening && typeof onStateChange === 'function') {
         onStateChange('muted');
       }
     };
@@ -177,7 +242,7 @@ function startNativeSpeechLoop(SpeechRec, getProfile, onTranscript, onStateChang
     try {
       recognition.start();
     } catch (_) {
-      setTimeout(launch, 400);
+      restartTimer = setTimeout(launch, 400);
     }
   };
 
@@ -186,7 +251,13 @@ function startNativeSpeechLoop(SpeechRec, getProfile, onTranscript, onStateChang
 
 async function startWebAudioVadWhisperLoop(getProfile, onTranscript, onStateChange) {
   try {
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      }
+    });
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const source = audioCtx.createMediaStreamSource(micStream);
     analyser = audioCtx.createAnalyser();
@@ -197,11 +268,10 @@ async function startWebAudioVadWhisperLoop(getProfile, onTranscript, onStateChan
     mediaRecorder = mimeType ? new MediaRecorder(micStream, { mimeType }) : new MediaRecorder(micStream);
 
     mediaRecorder.ondataavailable = (e) => {
-      if (!e.data || e.data.size === 0) return;
+      if (!e.data || e.data.size === 0 || isSpeaking || performance.now() < cooldownUntil) return;
       if (speechActive) {
         activeSpeechChunks.push(e.data);
       } else {
-        // Keep a rolling ~500ms pre-buffer (2 chunks of 250ms) so opening syllables never clip
         preBufferChunks.push(e.data);
         if (preBufferChunks.length > 2) preBufferChunks.shift();
       }
@@ -214,6 +284,15 @@ async function startWebAudioVadWhisperLoop(getProfile, onTranscript, onStateChan
 
     const monitorVad = () => {
       if (!isListening || !analyser) return;
+
+      if (isSpeaking || performance.now() < cooldownUntil) {
+        speechActive = false;
+        activeSpeechChunks = [];
+        preBufferChunks = [];
+        vadLoopId = requestAnimationFrame(monitorVad);
+        return;
+      }
+
       analyser.getByteTimeDomainData(dataArray);
 
       let sumSq = 0;
@@ -224,7 +303,7 @@ async function startWebAudioVadWhisperLoop(getProfile, onTranscript, onStateChan
       const rms = Math.sqrt(sumSq / dataArray.length);
       const now = performance.now();
 
-      if (!isSpeaking && rms > RMS_THRESHOLD) {
+      if (rms > RMS_THRESHOLD) {
         if (!speechActive) {
           speechActive = true;
           activeSpeechChunks = [...preBufferChunks];
@@ -255,10 +334,10 @@ async function startWebAudioVadWhisperLoop(getProfile, onTranscript, onStateChan
 }
 
 async function sendChunksToWhisper(chunks, mimeType, profile, onTranscript) {
-  if (!chunks.length) return;
+  if (!chunks.length || isSpeaking) return;
   try {
     const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
-    if (blob.size < 1800) return; // Ignore tiny clicks/noise
+    if (blob.size < 1800) return;
 
     const base64 = await blobToBase64(blob);
     const resp = await fetch('/api/chat', {
@@ -273,8 +352,9 @@ async function sendChunksToWhisper(chunks, mimeType, profile, onTranscript) {
     });
 
     const data = await resp.json();
-    if (data.text && data.text.trim() && typeof onTranscript === 'function') {
-      onTranscript(data.text.trim());
+    const text = (data.text || '').trim();
+    if (text && !isSelfEcho(text) && typeof onTranscript === 'function') {
+      onTranscript(text);
     }
   } catch (_) {}
 }
