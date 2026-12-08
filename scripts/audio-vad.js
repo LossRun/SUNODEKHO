@@ -5,10 +5,9 @@ let lastSpokenText = '';
 let audioCtx = null;
 let analyser = null;
 let micStream = null;
-let mediaRecorder = null;
 let vadLoopId = null;
-let preBufferChunks = [];
-let activeSpeechChunks = [];
+let activeRecorder = null;
+let recordedChunks = [];
 let speechActive = false;
 let silenceStart = 0;
 
@@ -81,7 +80,7 @@ export function speakText(text, profile = {}, onStateChange = null) {
 
   const done = () => {
     isSpeaking = false;
-    cooldownUntil = performance.now() + 600;
+    cooldownUntil = performance.now() + 550;
     if (typeof onStateChange === 'function') {
       onStateChange(isListening ? 'listening' : 'muted');
     }
@@ -91,8 +90,48 @@ export function speakText(text, profile = {}, onStateChange = null) {
   window.speechSynthesis.speak(utter);
 }
 
+function startSegmentRecording(stream, getProfile, onTranscript) {
+  if (activeRecorder && activeRecorder.state !== 'inactive') return;
+  recordedChunks = [];
+  const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+    ? 'audio/webm;codecs=opus'
+    : MediaRecorder.isTypeSupported('audio/webm')
+    ? 'audio/webm'
+    : '';
+
+  const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+  activeRecorder = rec;
+
+  rec.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+  };
+
+  rec.onstop = () => {
+    const chunks = [...recordedChunks];
+    recordedChunks = [];
+    activeRecorder = null;
+    if (!isSpeaking && chunks.length) {
+      sendToWhisper(chunks, rec.mimeType || 'audio/webm', getProfile(), onTranscript);
+    }
+  };
+
+  rec.start();
+}
+
+function stopSegmentRecording() {
+  if (activeRecorder && activeRecorder.state === 'recording') {
+    try { activeRecorder.stop(); } catch (_) {}
+  }
+}
+
 export async function startAlwaysOnListener({ getProfile, onTranscript, onStateChange }) {
-  if (isListening) return;
+  if (isListening) {
+    if (audioCtx && audioCtx.state === 'suspended') {
+      await audioCtx.resume().catch(() => {});
+    }
+    return;
+  }
+
   if (!navigator.mediaDevices?.getUserMedia) {
     if (typeof onStateChange === 'function') onStateChange('muted');
     return;
@@ -106,34 +145,39 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
     if (typeof onStateChange === 'function') onStateChange('listening');
 
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') {
+      await audioCtx.resume().catch(() => {});
+    }
+
+    const unlockAudio = () => {
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlockAudio, { once: true });
+
     const source = audioCtx.createMediaStreamSource(micStream);
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 512;
     source.connect(analyser);
 
-    const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
-    mediaRecorder = mimeType ? new MediaRecorder(micStream, { mimeType }) : new MediaRecorder(micStream);
-
-    mediaRecorder.ondataavailable = (e) => {
-      if (!e.data || e.data.size === 0 || isSpeaking || performance.now() < cooldownUntil) return;
-      if (speechActive) {
-        activeSpeechChunks.push(e.data);
-      } else {
-        preBufferChunks.push(e.data);
-        if (preBufferChunks.length > 2) preBufferChunks.shift();
-      }
-    };
-    mediaRecorder.start(250);
-
     const buf = new Uint8Array(analyser.frequencyBinCount);
-    const RMS_THRESHOLD = 20;
+    const RMS_THRESHOLD = 9;
 
     const tick = () => {
       if (!isListening || !analyser) return;
+
+      if (audioCtx.state === 'suspended') {
+        vadLoopId = requestAnimationFrame(tick);
+        return;
+      }
+
       if (isSpeaking || performance.now() < cooldownUntil) {
-        speechActive = false;
-        activeSpeechChunks = [];
-        preBufferChunks = [];
+        if (speechActive) {
+          speechActive = false;
+          recordedChunks = [];
+          stopSegmentRecording();
+        }
         vadLoopId = requestAnimationFrame(tick);
         return;
       }
@@ -150,8 +194,7 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
       if (rms > RMS_THRESHOLD) {
         if (!speechActive) {
           speechActive = true;
-          activeSpeechChunks = [...preBufferChunks];
-          preBufferChunks = [];
+          startSegmentRecording(micStream, getProfile, onTranscript);
         }
         silenceStart = 0;
       } else if (speechActive) {
@@ -159,13 +202,13 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
         if (now - silenceStart > 850) {
           speechActive = false;
           silenceStart = 0;
-          const chunks = [...activeSpeechChunks];
-          activeSpeechChunks = [];
-          sendToWhisper(chunks, mediaRecorder.mimeType, getProfile(), onTranscript);
+          stopSegmentRecording();
         }
       }
+
       vadLoopId = requestAnimationFrame(tick);
     };
+
     vadLoopId = requestAnimationFrame(tick);
   } catch (_) {
     isListening = false;
@@ -175,10 +218,9 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
 
 export function stopAlwaysOnListener(onStateChange) {
   isListening = false;
+  speechActive = false;
   if (vadLoopId) { cancelAnimationFrame(vadLoopId); vadLoopId = null; }
-  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-    try { mediaRecorder.stop(); } catch (_) {}
-  }
+  stopSegmentRecording();
   if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
   if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
   if (typeof onStateChange === 'function') onStateChange('muted');
@@ -187,21 +229,31 @@ export function stopAlwaysOnListener(onStateChange) {
 async function sendToWhisper(chunks, mimeType, profile, onTranscript) {
   if (!chunks.length || isSpeaking) return;
   try {
-    const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
-    if (blob.size < 2200) return;
+    const cleanType = mimeType.split(';')[0] || 'audio/webm';
+    const blob = new Blob(chunks, { type: cleanType });
+    if (blob.size < 2500) return;
+
     const base64 = await new Promise((res, rej) => {
       const r = new FileReader();
       r.onloadend = () => res(String(r.result).split(',')[1] || '');
       r.onerror = rej;
       r.readAsDataURL(blob);
     });
+
     const resp = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'stt', audioBase64: base64, mimeType: mimeType || 'audio/webm', language: profile.languageCode || 'hi' })
+      body: JSON.stringify({
+        mode: 'stt',
+        audioBase64: base64,
+        mimeType: cleanType,
+        language: profile.languageCode || 'hi'
+      })
     });
     const data = await resp.json();
     const text = (data.text || '').trim();
-    if (text && !isSelfEcho(text) && typeof onTranscript === 'function') onTranscript(text);
+    if (text && !isSelfEcho(text) && typeof onTranscript === 'function') {
+      onTranscript(text);
+    }
   } catch (_) {}
 }
