@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="hi" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DekhoSuno — Assistive Companion</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Gujarati:wght@400;600&family=Noto+Sans+Gurmukhi:wght@400;600&family=Noto+Sans+Kannada:wght@400;600&family=Noto+Sans+Malayalam:wght@400;600&family=Noto+Sans+Oriya:wght@400;600&family=Noto+Sans+Tamil:wght@400;600&family=Noto+Sans+Telugu:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+
+    <!-- ==================== ONBOARDING VIEW ==================== -->
+    <section id="onboarding-view" class="view onboarding-view" aria-label="Setup Wizard">
+      <header class="onboard-header">
+        <div class="progress-track" aria-hidden="true">
+          <div id="onboard-progress" class="progress-fill" style="width: 20%;"></div>
+        </div>
+        <div class="header-actions">
+          <button type="button" id="onboard-theme-btn" class="pill-btn icon-pill" aria-label="Toggle Theme">
+            <span class="theme-icon">◐</span>
+          </button>
+          <button type="button" id="onboard-skip-btn" class="pill-btn ghost-pill">Skip</button>
+        </div>
+      </header>
+
+      <main class="onboard-body">
+        <!-- Step 1: Language Selection -->
+        <div class="onboard-step active" data-step="1">
+          <p class="step-kicker">Step 1 of 5</p>
+          <h1 class="step-title">अपनी भाषा चुनें<br /><span class="sub-en">Choose your language</span></h1>
+          <p class="step-desc">Select the language you feel most comfortable speaking and reading.</p>
+          <div id="language-grid" class="lang-grid" role="radiogroup" aria-label="Languages"></div>
+        </div>
+
+        <!-- Step 2: Name the AI -->
+        <div class="onboard-step" data-step="2">
+          <p class="step-kicker" data-i18n="step2_kicker">Step 2 of 5</p>
+          <h1 class="step-title" data-i18n="step2_title">आप मुझे किस नाम से बुलाना चाहेंगे?</h1>
+          <p class="step-desc" data-i18n="step2_desc">Give me any name you like—or tap Skip to keep DekhoSuno.</p>
+          <div class="input-group">
+            <input type="text" id="ai-name-input" class="text-field" placeholder="e.g., Saathi, Beta, Mitra..." maxlength="24" autocomplete="off" />
+            <button type="button" class="voice-fill-btn" data-target="ai-name-input" aria-label="Speak AI Name">🎤</button>
+          </div>
+          <div class="chip-row" id="ai-name-suggestions">
+            <button type="button" class="choice-pill" data-value="Saathi">Saathi</button>
+            <button type="button" class="choice-pill" data-value="Beta">Beta</button>
+            <button type="button" class="choice-pill" data-value="Mitra">Mitra</button>
+            <button type="button" class="choice-pill" data-value="DekhoSuno">DekhoSuno</button>
+          </div>
+        </div>
+
+        <!-- Step 3: About You -->
+        <div class="onboard-step" data-step="3">
+          <p class="step-kicker" data-i18n="step3_kicker">Step 3 of 5</p>
+          <h1 class="step-title" data-i18n="step3_title">अपने बारे में थोड़ा बताएं</h1>
+          <p class="step-desc" data-i18n="step3_desc">This helps me speak at your pace and address you respectfully.</p>
+          <div class="form-stack">
+            <label class="field-label">
+              <span data-i18n="label_your_name">Your Name</span>
+              <div class="input-group">
+                <input type="text" id="user-name-input" class="text-field" placeholder="e.g., Ramesh Ji, Sunita" maxlength="32" />
+                <button type="button" class="voice-fill-btn" data-target="user-name-input" aria-label="Speak Your Name">🎤</button>
+              </div>
+            </label>
+
+            <div class="field-label">
+              <span data-i18n="label_age_group">Age Group</span>
+              <div class="chip-row" id="age-group-chips">
+                <button type="button" class="choice-pill" data-value="under25">Under 25</button>
+                <button type="button" class="choice-pill" data-value="25-45">25 – 45</button>
+                <button type="button" class="choice-pill" data-value="46-60">46 – 60</button>
+                <button type="button" class="choice-pill selected" data-value="60+">60+ Senior</button>
+              </div>
+            </div>
+
+            <label class="field-label">
+              <span data-i18n="label_city">City or Area (Optional)</span>
+              <div class="input-group">
+                <input type="text" id="user-city-input" class="text-field" placeholder="e.g., Noida, Delhi, Jaipur" maxlength="32" />
+                <button type="button" class="voice-fill-btn" data-target="user-city-input" aria-label="Speak City">🎤</button>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Step 4: Assistant Style -->
+        <div class="onboard-step" data-step="4">
+          <p class="step-kicker" data-i18n="step4_kicker">Step 4 of 5</p>
+          <h1 class="step-title" data-i18n="step4_title">मैं आपसे कैसे बात करूँ?</h1>
+          <p class="step-desc" data-i18n="step4_desc">Choose the speaking style you prefer.</p>
+          <div class="card-stack" id="style-cards">
+            <button type="button" class="select-card selected" data-value="warm">
+              <strong data-i18n="style_warm_t">Warm & Respectful (अपनापन)</strong>
+              <span data-i18n="style_warm_d">Patient, polite ("आप / जी"), clear simple words.</span>
+            </button>
+            <button type="button" class="select-card" data-value="concise">
+              <strong data-i18n="style_concise_t">Crisp & Direct (सीधा और तेज़)</strong>
+              <span data-i18n="style_concise_d">Short, straight-to-the-point answers.</span>
+            </button>
+            <button type="button" class="select-card" data-value="detailed">
+              <strong data-i18n="style_detail_t">Detailed & Step-by-Step (विस्तार से)</strong>
+              <span data-i18n="style_detail_d">Full explanations for medicines, bills, and learning.</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Step 5: Help Preferences -->
+        <div class="onboard-step" data-step="5">
+          <p class="step-kicker" data-i18n="step5_kicker">Step 5 of 5</p>
+          <h1 class="step-title" data-i18n="step5_title">आपको किस काम में मदद चाहिए?</h1>
+          <p class="step-desc" data-i18n="step5_desc">Pick one or more—you can always ask me anything later.</p>
+          <div class="chip-wrap" id="help-needs-chips">
+            <button type="button" class="choice-pill selected" data-value="medicines">💊 Medicines & Expiry</button>
+            <button type="button" class="choice-pill selected" data-value="kahaan_rakha">🔑 Where I Kept Things</button>
+            <button type="button" class="choice-pill" data-value="documents">📄 Bills & Letters</button>
+            <button type="button" class="choice-pill" data-value="scam_check">🛡️ Scam SMS & QR Shield</button>
+            <button type="button" class="choice-pill" data-value="weather_news">🌦️ Weather, AQI & News</button>
+            <button type="button" class="choice-pill" data-value="surroundings">👁️ Objects & Currency</button>
+          </div>
+        </div>
+      </main>
+
+      <footer class="onboard-footer">
+        <button type="button" id="onboard-back-btn" class="pill-btn ghost-pill hidden">← Back</button>
+        <button type="button" id="onboard-next-btn" class="pill-btn primary-pill">Continue →</button>
+      </footer>
+    </section>
+
+    <!-- ==================== HOMEPAGE / WORKSPACE VIEW ==================== -->
+    <section id="home-view" class="view home-view hidden" aria-label="Assistant Workspace">
+      <header class="top-bar">
+        <div class="brand-cluster">
+          <button type="button" id="ai-identity-pill" class="pill-btn identity-pill" title="Tap to rename">
+            <span class="status-dot live" id="mic-status-dot"></span>
+            <span id="header-ai-name">DekhoSuno</span>
+          </button>
+          <span id="cam-privacy-badge" class="micro-badge">Camera OFF</span>
+        </div>
+
+        <div class="header-actions">
+          <button type="button" id="home-theme-btn" class="pill-btn icon-pill" aria-label="Switch Theme">◐</button>
+          <button type="button" id="menu-drawer-btn" class="pill-btn icon-pill" aria-label="Menu & Memory">☰</button>
+        </div>
+      </header>
+
+      <!-- Active Tool Status Pill (Shows live web search / memory check / python math) -->
+      <div id="tool-activity-bar" class="tool-activity hidden" role="status" aria-live="polite">
+        <span class="spinner-dot"></span>
+        <span id="tool-activity-text">Thinking...</span>
+      </div>
+
+      <!-- Conversation & Welcome Stage -->
+      <main id="chat-stage" class="chat-stage">
+        <div id="welcome-hero" class="welcome-hero">
+          <div id="voice-orb" class="voice-orb listening" aria-hidden="true">
+            <div class="orb-ring"></div>
+            <div class="orb-core"></div>
+          </div>
+          <h2 id="welcome-greeting" class="welcome-title">नमस्ते, मैं DekhoSuno हूँ।</h2>
+          <p id="welcome-subtitle" class="welcome-sub">बोलिए या नीचे से चुनिए—मैं सुन रहा हूँ।</p>
+
+          <div class="quick-grid">
+            <button type="button" class="quick-card" data-action="scan_medicine">
+              <span class="q-icon">📷</span>
+              <span class="q-label" data-i18n="qa_med">दवाई / कागज़ पढ़ें</span>
+            </button>
+            <button type="button" class="quick-card" data-action="kahaan_rakha">
+              <span class="q-icon">🔑</span>
+              <span class="q-label" data-i18n="qa_keys">कहाँ रखा है?</span>
+            </button>
+            <button type="button" class="quick-card" data-action="scam_check">
+              <span class="q-icon">🛡️</span>
+              <span class="q-label" data-i18n="qa_scam">मैसेज / स्कैम जाँचें</span>
+            </button>
+            <button type="button" class="quick-card" data-action="weather_aqi">
+              <span class="q-icon">🌦️</span>
+              <span class="q-label" data-i18n="qa_weather">आज का मौसम व हवा</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="message-list" class="message-list" aria-live="polite"></div>
+      </main>
+
+      <!-- On-Demand Camera Drawer (Hidden & Hardware OFF by default) -->
+      <div id="camera-drawer" class="camera-drawer hidden" aria-hidden="true">
+        <div class="camera-header">
+          <span id="camera-aim-status" class="aim-badge">कैमरा तैयार हो रहा है...</span>
+          <button type="button" id="close-camera-btn" class="pill-btn ghost-pill">✕ बंद करें</button>
+        </div>
+        <div class="viewfinder-box">
+          <video id="camera-video" playsinline autoplay muted></video>
+          <canvas id="camera-canvas" class="hidden"></canvas>
+          <div class="aim-frame"></div>
+        </div>
+        <div class="camera-controls">
+          <button type="button" id="torch-toggle-btn" class="pill-btn ghost-pill">🔦 टॉर्च</button>
+          <button type="button" id="capture-now-btn" class="pill-btn primary-pill">📸 अभी पढ़ें</button>
+        </div>
+      </div>
+
+      <!-- Optional Text Input Bar (Toggles open when user taps Type) -->
+      <div id="text-input-bar" class="text-dock hidden">
+        <input type="text" id="chat-text-input" class="text-field" placeholder="यहाँ लिखें या SMS पेस्ट करें..." />
+        <button type="button" id="send-text-btn" class="pill-btn primary-pill">भेजें</button>
+      </div>
+
+      <!-- Unified Bottom Control Dock -->
+      <footer class="bottom-dock">
+        <button type="button" id="dock-camera-btn" class="dock-side-btn" aria-label="Open Camera">
+          <span>📷</span>
+          <small data-i18n="btn_camera">कैमरा</small>
+        </button>
+
+        <button type="button" id="dock-mic-btn" class="dock-mic-btn active" aria-label="Always-On Microphone">
+          <span class="mic-glyph">🎤</span>
+          <span id="mic-state-label" class="mic-label">सुन रहा हूँ</span>
+        </button>
+
+        <button type="button" id="dock-type-stop-btn" class="dock-side-btn" aria-label="Type or Stop">
+          <span id="type-stop-icon">⌨️</span>
+          <small id="type-stop-label" data-i18n="btn_type">लिखें</small>
+        </button>
+      </footer>
+    </section>
+
+    <!-- ==================== SETTINGS & MEMORY DRAWER ==================== -->
+    <aside id="settings-drawer" class="drawer-backdrop hidden" aria-hidden="true">
+      <div class="drawer-panel">
+        <div class="drawer-head">
+          <h3 data-i18n="drawer_title">सेटिंग्स और याददाश्त</h3>
+          <button type="button" id="close-drawer-btn" class="pill-btn icon-pill">✕</button>
+        </div>
+
+        <div class="drawer-section">
+          <label class="field-label">
+            <span>AI Companion Name</span>
+            <div class="input-group">
+              <input type="text" id="drawer-ai-name" class="text-field" maxlength="24" />
+              <button type="button" id="save-ai-name-btn" class="pill-btn primary-pill">Save</button>
+            </div>
+          </label>
+        </div>
+
+        <div class="drawer-section">
+          <div class="section-row">
+            <strong>🔑 कहाँ रखा है (Saved Items)</strong>
+            <span id="saved-count-badge" class="micro-badge">0</span>
+          </div>
+          <ul id="saved-items-list" class="saved-list"></ul>
+        </div>
+
+        <div class="drawer-section drawer-actions">
+          <button type="button" id="reopen-onboard-btn" class="pill-btn ghost-pill full-w">↺ भाषा / प्रोफ़ाइल बदलें</button>
+          <button type="button" id="clear-all-data-btn" class="pill-btn danger-pill full-w">🗑️ सारा डेटा मिटाएं (Privacy Wipe)</button>
+        </div>
+      </div>
+    </aside>
+
+  </div>
+
+  <script type="module" src="./scripts/app.js"></script>
+</body>
+</html>
