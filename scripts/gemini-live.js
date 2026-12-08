@@ -6,10 +6,11 @@ let playbackCtx = null;
 let nextPlayTime = 0;
 let activeSources = [];
 let isPlayingAudio = false;
+let cooldownUntil = 0;
 let idleCloseTimer = null;
 
 export function isLivePlaying() {
-  return isPlayingAudio;
+  return isPlayingAudio || performance.now() < cooldownUntil;
 }
 
 export function stopLivePlayback(onStateChange, isListening = true) {
@@ -19,6 +20,7 @@ export function stopLivePlayback(onStateChange, isListening = true) {
   activeSources = [];
   nextPlayTime = 0;
   isPlayingAudio = false;
+  cooldownUntil = performance.now() + 400;
   closeLiveSocket();
   if (typeof onStateChange === 'function') {
     onStateChange(isListening ? 'listening' : 'muted');
@@ -63,21 +65,19 @@ function buildCompactSystemInstruction(profile = {}, savedMemory = {}, recentHis
     .join('\n');
 
   return `You are "${aiName}", a helpful personal assistant.
-Current IST Time & Date: ${getIstTimestamp()}. Always compute dates strictly from this timestamp.
+Current IST Time & Date: ${getIstTimestamp()}.
 User: ${userName} | City: ${city} | Language: ${lang}
 Saved Memory: ${memText}
 Recent Context:
 ${historySummary || 'New conversation.'}
 
 Rules:
-- Respond directly in ${lang} in clear, natural spoken phrasing.
-- Use Google Search for live weather, AQI, news, or facts.
-- Call activate_camera if asked to open camera, read medicine/text, or identify something.
+- Reply directly in ${lang} in clear, natural spoken sentences.
+- Call activate_camera if asked to open camera, read medicine/text, or identify objects.
 - Call save_kahaan_rakha if asked to remember where something is kept.`;
 }
 
 const LIVE_TOOLS = [
-  
   {
     functionDeclarations: [
       {
@@ -85,10 +85,7 @@ const LIVE_TOOLS = [
         description: 'Open smartphone camera to read medicine, text, or objects.',
         parameters: {
           type: 'OBJECT',
-          properties: {
-            mode: { type: 'STRING' },
-            auto_off_seconds: { type: 'NUMBER' }
-          },
+          properties: { mode: { type: 'STRING' }, auto_off_seconds: { type: 'NUMBER' } },
           required: ['mode']
         }
       },
@@ -97,10 +94,7 @@ const LIVE_TOOLS = [
         description: 'Save where the user kept an item.',
         parameters: {
           type: 'OBJECT',
-          properties: {
-            item_name: { type: 'STRING' },
-            location_note: { type: 'STRING' }
-          },
+          properties: { item_name: { type: 'STRING' }, location_note: { type: 'STRING' } },
           required: ['item_name', 'location_note']
         }
       },
@@ -117,7 +111,7 @@ const LIVE_TOOLS = [
   }
 ];
 
-function enqueuePcm24k(base64Pcm, onStateChange) {
+function enqueuePcm24k(base64Pcm, onStateChange, isTurnCompleteRef) {
   if (!playbackCtx) {
     playbackCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
   }
@@ -144,7 +138,7 @@ function enqueuePcm24k(base64Pcm, onStateChange) {
   src.connect(playbackCtx.destination);
 
   const now = playbackCtx.currentTime;
-  if (nextPlayTime < now) nextPlayTime = now + 0.04;
+  if (nextPlayTime < now) nextPlayTime = now + 0.05;
   src.start(nextPlayTime);
   nextPlayTime += buffer.duration;
 
@@ -154,8 +148,10 @@ function enqueuePcm24k(base64Pcm, onStateChange) {
 
   src.onended = () => {
     activeSources = activeSources.filter((s) => s !== src);
-    if (activeSources.length === 0) {
+    // Only unlock mic after turnComplete AND the entire scheduled audio buffer has drained
+    if (activeSources.length === 0 && isTurnCompleteRef.done && playbackCtx.currentTime >= nextPlayTime - 0.05) {
       isPlayingAudio = false;
+      cooldownUntil = performance.now() + 650;
       if (typeof onStateChange === 'function') onStateChange('listening');
     }
   };
@@ -167,10 +163,7 @@ async function mintSingleUseToken() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({})
   });
-  if (!resp.ok) {
-    const errBody = await resp.text().catch(() => '');
-    throw new Error(`Token HTTP ${resp.status}: ${errBody}`);
-  }
+  if (!resp.ok) throw new Error(`Token HTTP ${resp.status}`);
   return resp.json();
 }
 
@@ -187,7 +180,6 @@ export async function runLiveBurst({
   onStateChange
 }) {
   closeLiveSocket();
-
   const models = ['models/gemini-2.5-flash-native-audio-latest', 'models/gemini-2.5-flash-native-audio-preview-09-2025'];
   let modelIdx = 0;
 
@@ -203,6 +195,7 @@ export async function runLiveBurst({
       let userTextAcc = '';
       let gotSetupComplete = false;
       let settled = false;
+      const turnState = { done: false };
       const isAudioBurst = pcmBase64Chunks.length > 0 && !textPrompt;
 
       const safetyTimeout = setTimeout(() => {
@@ -211,7 +204,7 @@ export async function runLiveBurst({
           closeLiveSocket();
           reject(new Error('Gemini Live turn timed out'));
         }
-      }, 18000);
+      }, 25000);
 
       ws.onopen = () => {
         const setupPayload = {
@@ -219,27 +212,16 @@ export async function runLiveBurst({
           generationConfig: {
             responseModalities: ['AUDIO'],
             thinkingConfig: { thinkingBudget: 0 },
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: 'Aoede' }
-              }
-            }
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Aoede' } } }
           },
           inputAudioTranscription: {},
           outputAudioTranscription: {},
-          systemInstruction: {
-            parts: [{ text: buildCompactSystemInstruction(profile, savedMemory, recentHistory) }]
-          },
+          systemInstruction: { parts: [{ text: buildCompactSystemInstruction(profile, savedMemory, recentHistory) }] },
           tools: LIVE_TOOLS
         };
-
-        // Disable server auto-VAD on pre-recorded bursts so activityStart/activityEnd commits immediately
         if (isAudioBurst) {
-          setupPayload.realtimeInputConfig = {
-            automaticActivityDetection: { disabled: true }
-          };
+          setupPayload.realtimeInputConfig = { automaticActivityDetection: { disabled: true } };
         }
-
         ws.send(JSON.stringify({ setup: setupPayload }));
       };
 
@@ -248,44 +230,21 @@ export async function runLiveBurst({
         try {
           const raw = event.data instanceof Blob ? await event.data.text() : event.data;
           msg = JSON.parse(raw);
-        } catch {
-          return;
-        }
+        } catch { return; }
 
         if (msg.setupComplete && !gotSetupComplete) {
           gotSetupComplete = true;
-
           if (imageBase64) {
-            ws.send(
-              JSON.stringify({
-                realtimeInput: {
-                  video: { mimeType: 'image/jpeg', data: imageBase64 }
-                }
-              })
-            );
+            ws.send(JSON.stringify({ realtimeInput: { video: { mimeType: 'image/jpeg', data: imageBase64 } } }));
           }
-
           if (isAudioBurst) {
             ws.send(JSON.stringify({ realtimeInput: { activityStart: {} } }));
             for (const b64 of pcmBase64Chunks) {
-              ws.send(
-                JSON.stringify({
-                  realtimeInput: {
-                    audio: { mimeType: 'audio/pcm;rate=16000', data: b64 }
-                  }
-                })
-              );
+              ws.send(JSON.stringify({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: b64 } } }));
             }
             ws.send(JSON.stringify({ realtimeInput: { activityEnd: {} } }));
           } else if (textPrompt) {
-            ws.send(
-              JSON.stringify({
-                clientContent: {
-                  turns: [{ role: 'user', parts: [{ text: textPrompt }] }],
-                  turnComplete: true
-                }
-              })
-            );
+            ws.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text: textPrompt }] }], turnComplete: true } }));
           }
           return;
         }
@@ -316,7 +275,7 @@ export async function runLiveBurst({
         const parts = sc.modelTurn?.parts || [];
         for (const p of parts) {
           if (p.inlineData?.data && p.inlineData?.mimeType?.startsWith('audio/pcm')) {
-            enqueuePcm24k(p.inlineData.data, onStateChange);
+            enqueuePcm24k(p.inlineData.data, onStateChange, turnState);
           } else if (p.text && !p.thought) {
             assistantTextAcc += p.text;
             if (typeof onAssistantText === 'function') onAssistantText(assistantTextAcc.trim(), false);
@@ -324,27 +283,29 @@ export async function runLiveBurst({
         }
 
         if (sc.turnComplete) {
+          turnState.done = true;
           clearTimeout(safetyTimeout);
           if (typeof onAssistantText === 'function' && assistantTextAcc.trim()) {
             onAssistantText(assistantTextAcc.trim(), true);
           }
+          // Wait until scheduled audio finishes playing before closing socket & resolving
+          const remainingMs = playbackCtx ? Math.max(400, (nextPlayTime - playbackCtx.currentTime) * 1000 + 300) : 400;
           idleCloseTimer = setTimeout(() => {
+            isPlayingAudio = false;
+            cooldownUntil = performance.now() + 650;
+            if (typeof onStateChange === 'function') onStateChange('listening');
             if (!settled) {
               settled = true;
               closeLiveSocket();
               resolve({ userText: userTextAcc.trim(), assistantText: assistantTextAcc.trim() });
             }
-          }, 350);
+          }, remainingMs);
         }
       };
 
       ws.onerror = () => {
         clearTimeout(safetyTimeout);
-        if (!settled) {
-          settled = true;
-          closeLiveSocket();
-          reject(new Error(`WebSocket error on ${modelName}`));
-        }
+        if (!settled) { settled = true; closeLiveSocket(); reject(new Error(`WebSocket error on ${modelName}`)); }
       };
 
       ws.onclose = (ev) => {
@@ -361,11 +322,7 @@ export async function runLiveBurst({
   };
 
   while (modelIdx < models.length) {
-    try {
-      return await attemptModel();
-    } catch (err) {
-      modelIdx += 1;
-      if (modelIdx >= models.length) throw err;
-    }
+    try { return await attemptModel(); }
+    catch (err) { modelIdx += 1; if (modelIdx >= models.length) throw err; }
   }
 }
