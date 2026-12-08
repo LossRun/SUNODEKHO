@@ -20,43 +20,8 @@ export default async function handler(req, res) {
 
 const CUSTOM_FUNCTION_DEFS = [
   {
-    name: 'inspect_system_capabilities',
-    description: 'Inspect available tools, hardware readiness, custom AI name, and saved item counts.',
-    parameters: { type: 'object', properties: {}, required: [] }
-  },
-  {
-    name: 'list_saved_items',
-    description: 'List saved keys and timestamps in a memory category such as "kahaan_rakha" or "all".',
-    parameters: {
-      type: 'object',
-      properties: { category: { type: 'string' } },
-      required: ['category']
-    }
-  },
-  {
-    name: 'get_full_item_details',
-    description: 'Retrieve full saved details for a specific item_key.',
-    parameters: {
-      type: 'object',
-      properties: {
-        category: { type: 'string' },
-        item_key: { type: 'string' }
-      },
-      required: ['category', 'item_key']
-    }
-  },
-  {
-    name: 'set_assistant_name',
-    description: 'Update the AI assistant custom name when asked to rename.',
-    parameters: {
-      type: 'object',
-      properties: { custom_name: { type: 'string' } },
-      required: ['custom_name']
-    }
-  },
-  {
     name: 'activate_camera',
-    description: 'Open camera to scan medicine labels, bills, documents, or objects.',
+    description: 'Open the smartphone camera immediately to read medicine strips, documents, bills, or identify objects.',
     parameters: {
       type: 'object',
       properties: {
@@ -68,38 +33,60 @@ const CUSTOM_FUNCTION_DEFS = [
   },
   {
     name: 'save_kahaan_rakha',
-    description: 'Save where the user kept an item or note they asked you to remember.',
+    description: 'Save where the user kept an item or something they want remembered.',
     parameters: {
       type: 'object',
       properties: {
-        item_name: { type: 'string', description: 'Item or topic name, e.g., keys, glasses, medicine, charger' },
-        location_note: { type: 'string', description: 'Where it was kept or what to remember' }
+        item_name: { type: 'string' },
+        location_note: { type: 'string' }
       },
       required: ['item_name', 'location_note']
     }
   },
   {
-    name: 'trigger_family_relay',
-    description: 'Prepare an emergency WhatsApp message with optional GPS location.',
+    name: 'list_saved_items',
+    description: 'List saved item keys in memory.',
+    parameters: { type: 'object', properties: { category: { type: 'string' } }, required: ['category'] }
+  },
+  {
+    name: 'get_full_item_details',
+    description: 'Get full saved location details for an item_key.',
     parameters: {
       type: 'object',
-      properties: {
-        reason: { type: 'string' },
-        include_gps: { type: 'boolean' }
-      },
-      required: ['reason']
+      properties: { category: { type: 'string' }, item_key: { type: 'string' } },
+      required: ['category', 'item_key']
     }
+  },
+  {
+    name: 'set_assistant_name',
+    description: 'Rename the assistant.',
+    parameters: { type: 'object', properties: { custom_name: { type: 'string' } }, required: ['custom_name'] }
   }
 ];
 
+function getIstClockContext() {
+  const now = new Date();
+  const ist = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  const fmt = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  }).format(now);
+  return { formatted: `${fmt} IST`, isoDate: ist.toISOString().slice(0, 10) };
+}
+
 async function handleChat(body, res) {
-  const { messages = [], profile = {}, savedMemory = {}, fastRoute = false } = body;
+  const { messages = [], profile = {}, savedMemory = {}, needsWebSearch = false } = body;
   const systemPrompt = buildSystemPrompt(profile, savedMemory);
-  const groqModel = fastRoute ? 'openai/gpt-oss-20b' : 'openai/gpt-oss-120b';
 
   const tiers = [
-    { provider: 'groq', key: process.env.GROQ_API_KEY, model: groqModel, label: 'GROQ_1' },
-    { provider: 'groq', key: process.env.GROQ_API_KEY_2, model: groqModel, label: 'GROQ_2' },
+    { provider: 'groq', key: process.env.GROQ_API_KEY, model: 'openai/gpt-oss-120b', label: 'GROQ_1' },
+    { provider: 'groq', key: process.env.GROQ_API_KEY_2, model: 'openai/gpt-oss-120b', label: 'GROQ_2' },
     { provider: 'gemini', key: process.env.GOOGLE_API_KEY, model: 'gemini-3.8-flash', label: 'GEMINI_1' },
     { provider: 'gemini', key: process.env.GOOGLE_API_KEY_2, model: 'gemini-3.8-flash', label: 'GEMINI_2' }
   ].filter((t) => Boolean(t.key));
@@ -111,8 +98,8 @@ async function handleChat(body, res) {
     try {
       const result =
         tier.provider === 'groq'
-          ? await callGroqChat(tier.key, tier.model, systemPrompt, messages)
-          : await callGeminiChat(tier.key, tier.model, systemPrompt, messages);
+          ? await callGroqChat(tier.key, tier.model, systemPrompt, messages, needsWebSearch)
+          : await callGeminiChat(tier.key, tier.model, systemPrompt, messages, needsWebSearch);
       return res.status(200).json({ ...result, tier: tier.label });
     } catch (err) {
       lastError = err;
@@ -122,49 +109,37 @@ async function handleChat(body, res) {
 }
 
 function buildSystemPrompt(profile, savedMemory = {}) {
+  const clock = getIstClockContext();
   const aiName = profile.aiName || 'DekhoSuno';
   const userName = profile.userName || 'Not specified';
   const lang = profile.languageName || 'Hindi';
-  const ageGroup = profile.ageGroup || 'Not specified';
   const city = profile.city || 'Not specified';
-  const style = profile.style || 'warm';
-  const needs = Array.isArray(profile.helpNeeds) && profile.helpNeeds.length ? profile.helpNeeds.join(', ') : 'General help';
   const memEntries = Object.entries(savedMemory.kahaan_rakha || {});
   const memSummary = memEntries.length
-    ? memEntries.map(([k, v]) => `- ${v.item || k}: ${v.location} (${v.saved_at || ''})`).join('\n')
-    : 'None saved yet.';
+    ? memEntries.map(([k, v]) => `- ${v.item || k}: ${v.location}`).join('\n')
+    : 'None';
 
-  const styleGuide =
-    style === 'concise'
-      ? 'Keep responses brief, clear, and direct.'
-      : style === 'detailed'
-      ? 'Give clear, well-structured, thorough explanations.'
-      : 'Speak naturally, warmly, and clearly in simple everyday language.';
+  return `You are "${aiName}", a sharp, accurate personal assistant in India.
+GROUND TRUTH CURRENT DATE & TIME: ${clock.formatted} (ISO: ${clock.isoDate}).
+NEVER guess or fabricate dates—always compute relative dates ("today", "tomorrow", "parso / 2 days later") strictly from ${clock.formatted}.
 
-  return `You are "${aiName}", a helpful personal assistant.
 User Profile:
 - Name: ${userName}
 - Preferred Language: ${lang}
-- Age Group: ${ageGroup}
 - City/Area: ${city}
-- Preferred Style: ${style}
-- Selected Needs: ${needs}
-
-Currently Saved Items / Memories:
+- Saved Items:
 ${memSummary}
 
 Rules:
-- Always know and use the user's profile details naturally when helpful (never say you lack access to their info).
-- Reply primarily in ${lang}. ${styleGuide}
-- Whenever the user asks you to remember where something is ("kahaan rakha", "yaad rakhna", "remember I kept..."), call \`save_kahaan_rakha\`.
-- Whenever the user asks where something is or what was saved, check the saved items and call \`list_saved_items\` / \`get_full_item_details\` if needed.
-- For math formulas or equations, use clean LaTeX ($...$ or $$...$$). For bold highlights, use **bold** cleanly.`;
+- Reply directly in ${lang} with crisp, accurate facts—no filler.
+- For current weather, AQI, news, or live events, use web search and align forecast days to ${clock.formatted}.
+- If the user asks to open camera, scan, or read something in front of them, call \`activate_camera\`.
+- If the user asks to remember where something is kept, call \`save_kahaan_rakha\`.`;
 }
 
-async function callGroqChat(apiKey, model, systemPrompt, messages) {
+async function callGroqChat(apiKey, model, systemPrompt, messages, needsWebSearch) {
   const groqTools = [
-    { type: 'browser_search' },
-    { type: 'code_interpreter' },
+    ...(needsWebSearch ? [{ type: 'browser_search' }] : []),
     ...CUSTOM_FUNCTION_DEFS.map((fn) => ({ type: 'function', function: fn }))
   ];
   const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -175,11 +150,11 @@ async function callGroqChat(apiKey, model, systemPrompt, messages) {
       messages: [{ role: 'system', content: systemPrompt }, ...messages],
       tools: groqTools,
       tool_choice: 'auto',
-      temperature: 0.4,
-      max_tokens: 900
+      temperature: 0.25,
+      max_tokens: 700
     })
   });
-  if (!response.ok) throw new Error(`Groq HTTP ${response.status}: ${await response.text()}`);
+  if (!response.ok) throw new Error(`Groq HTTP ${response.status}`);
   const data = await response.json();
   const choice = data.choices?.[0]?.message || {};
   const toolCalls = (choice.tool_calls || []).map((tc) => ({
@@ -190,19 +165,19 @@ async function callGroqChat(apiKey, model, systemPrompt, messages) {
   return { reply: choice.content || '', toolCalls, rawAssistantMessage: choice };
 }
 
-async function callGeminiChat(apiKey, model, systemPrompt, messages) {
+async function callGeminiChat(apiKey, model, systemPrompt, messages, needsWebSearch) {
   const contents = messages.map((m) => {
     if (m.role === 'tool') {
-      return {
-        role: 'user',
-        parts: [{ functionResponse: { name: m.name || 'tool_result', response: { result: m.content } } }]
-      };
+      return { role: 'user', parts: [{ functionResponse: { name: m.name || 'tool', response: { result: m.content } } }] };
     }
     return {
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: typeof m.content === 'string' ? m.content : JSON.stringify(m.content) }]
     };
   });
+
+  const tools = [{ functionDeclarations: CUSTOM_FUNCTION_DEFS }];
+  if (needsWebSearch) tools.unshift({ google_search: {} });
 
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -212,12 +187,12 @@ async function callGeminiChat(apiKey, model, systemPrompt, messages) {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents,
-        tools: [{ google_search: {} }, { code_execution: {} }, { functionDeclarations: CUSTOM_FUNCTION_DEFS }],
-        generationConfig: { temperature: 0.4, maxOutputTokens: 900 }
+        tools,
+        generationConfig: { temperature: 0.25, maxOutputTokens: 700 }
       })
     }
   );
-  if (!response.ok) throw new Error(`Gemini HTTP ${response.status}: ${await response.text()}`);
+  if (!response.ok) throw new Error(`Gemini HTTP ${response.status}`);
   const data = await response.json();
   const parts = data.candidates?.[0]?.content?.parts || [];
   let replyText = '';
@@ -241,8 +216,9 @@ async function handleSTT(body, res) {
     try {
       const form = new FormData();
       form.append('file', new Blob([buf], { type: mimeType }), 'speech.webm');
-      form.append('model', 'whisper-large-v3-turbo');
+      form.append('model', 'whisper-large-v3');
       if (language) form.append('language', language);
+      form.append('prompt', 'हिन्दी और English में स्पष्ट बातचीत: मौसम, बारिश, समय, तारीख, कैमरा खोलो, दवाई, Noida, Delhi.');
       form.append('response_format', 'json');
       const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
         method: 'POST',
@@ -258,17 +234,11 @@ async function handleSTT(body, res) {
 }
 
 async function handleVision(body, res) {
-  const {
-    imageBase64,
-    mimeType = 'image/jpeg',
-    prompt = 'Read all visible text carefully (medicine name, dosage, expiry, dates, numbers) and describe the object/scene clearly.'
-  } = body;
+  const { imageBase64, mimeType = 'image/jpeg', prompt = 'Read all text and identify the object clearly.' } = body;
   if (!imageBase64) return res.status(400).json({ error: 'Missing imageBase64' });
 
   const googleKeys = [process.env.GOOGLE_API_KEY, process.env.GOOGLE_API_KEY_2].filter(Boolean);
-  const geminiVisionModels = ['gemini-3.1-pro-preview', 'gemini-3.8-flash'];
-
-  for (const gModel of geminiVisionModels) {
+  for (const gModel of ['gemini-3.1-pro-preview', 'gemini-3.8-flash']) {
     for (const key of googleKeys) {
       try {
         const r = await fetch(
@@ -277,15 +247,8 @@ async function handleVision(body, res) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    { text: prompt },
-                    { inlineData: { mimeType, data: imageBase64 } }
-                  ]
-                }
-              ],
-              generationConfig: { temperature: 0.2, maxOutputTokens: 900 }
+              contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: imageBase64 } }] }],
+              generationConfig: { temperature: 0.2, maxOutputTokens: 700 }
             })
           }
         );
@@ -296,36 +259,7 @@ async function handleVision(body, res) {
       } catch (_) {}
     }
   }
-
-  const groqKeys = [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY_2].filter(Boolean);
-  for (const key of groqKeys) {
-    try {
-      const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'qwen/qwen3.8-27b',
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: prompt },
-                { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } }
-              ]
-            }
-          ],
-          temperature: 0.2,
-          max_tokens: 700
-        })
-      });
-      if (!r.ok) continue;
-      const d = await r.json();
-      const text = d.choices?.[0]?.message?.content?.trim();
-      if (text) return res.status(200).json({ description: text, provider: 'qwen/qwen3.8-27b' });
-    } catch (_) {}
-  }
-
-  return res.status(502).json({ error: 'Vision analysis failed across all providers.' });
+  return res.status(502).json({ error: 'Vision failed' });
 }
 
 function safeJsonParse(str, fallback) {

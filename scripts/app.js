@@ -221,6 +221,17 @@ async function handleUserQuery(userText, isInternalScan = false) {
   if (/^(रुकें?|रुको|चुप|stop|ruko|quiet)$/i.test(clean)) return stopSpeaking(updateVoiceUIState);
   if (/^(कैमरा बंद|camera band|close camera)$/i.test(clean)) return stopCamera('voice_closed');
   if (/^(टॉर्च चलाओ|टॉर्च ऑन|torch on|flashlight on)$/i.test(clean)) return void (await toggleTorch());
+  if (/(कैमरा खोल|कैमरा ऑन|open camera|camera kholo|scan kar)/i.test(clean)) return void (await triggerDirectCameraScan("ocr_document"));
+  if (/^(अभी क्या समय|क्या टाइम|time kya|what time|आज क्या तारीख|आज कौन सी तारीख|today date)/i.test(clean)) {
+    const p = getProfile();
+    $("welcome-hero").classList.add("hidden");
+    appendMessage("user", p.userName || "आप", clean);
+    const nowStr = new Intl.DateTimeFormat("hi-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true }).format(new Date());
+    const ans = "अभी **" + nowStr + "** हो रहे हैं।";
+    appendMessage("assistant", p.aiName, ans);
+    speakText(ans, p, updateVoiceUIState);
+    return;
+  }
 
   if (isProcessingTurn) return;
   isProcessingTurn = true;
@@ -240,7 +251,7 @@ async function handleUserQuery(userText, isInternalScan = false) {
       const resp = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'chat', messages: conversationHistory, profile, savedMemory, fastRoute: clean.length < 20 && steps === 1 })
+        body: JSON.stringify({ mode: 'chat', messages: conversationHistory, profile, savedMemory, needsWebSearch: /(मौसम|बारिश|weather|rain|aqi|हवा|news|खबर|समाचार|score|price|आज|कल|परसों|forecast)/i.test(clean) })
       });
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || 'Network error');
