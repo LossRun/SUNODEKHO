@@ -102,7 +102,38 @@ function enterWorkspace() {
   const p = getProfile();
   document.body.classList.toggle('senior-mode', p.ageGroup === '60+');
   applyTranslations(p.languageCode); refreshIdentityUI(p); refreshSavedMemoryDrawer(); showView('home');
-  if (micEnabled) startAlwaysOnListener({ getProfile, onTranscript: handleUserQuery, onStateChange: updateVoiceUIState });
+  if (micEnabled) startAlwaysOnListener({
+    getProfile,
+    getMemoryStore,
+    getRecentHistory: () => conversationHistory,
+    onLiveTurnStart: () => { $("welcome-hero").classList.add("hidden"); setToolActivity(true, "Gemini Live..."); },
+    onLiveUserTranscript: (uTxt) => {
+      if (!uTxt) return;
+      if (/^(रुकें?|रुको|चुप|stop|ruko)$/i.test(uTxt)) return stopSpeaking(updateVoiceUIState);
+      if (/(कैमरा खोल|open camera|camera kholo)/i.test(uTxt)) return void triggerDirectCameraScan("ocr_document");
+      let uEl = document.getElementById("live-user-bubble");
+      if (!uEl) { appendMessage("user", getProfile().userName || "आप", uTxt); uEl = $("message-list").lastElementChild; uEl.id = "live-user-bubble"; }
+      else { uEl.querySelector(".msg-body").innerHTML = formatRichMessageHtml(uTxt); }
+    },
+    onLiveAssistantText: (aTxt, isDone) => {
+      setToolActivity(false);
+      let aEl = document.getElementById("live-ai-bubble");
+      if (!aEl) { appendMessage("assistant", getProfile().aiName, aTxt); aEl = $("message-list").lastElementChild; aEl.id = "live-ai-bubble"; }
+      else { const b = aEl.querySelector(".msg-body"); b.innerHTML = formatRichMessageHtml(aTxt); if (window.renderMathInElement) window.renderMathInElement(b, { delimiters: [{ left: "$", right: "$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false }); }
+      if (isDone) {
+        const uEl = document.getElementById("live-user-bubble");
+        if (uEl) { conversationHistory.push({ role: "user", content: uEl.querySelector(".msg-body").textContent }); uEl.removeAttribute("id"); }
+        conversationHistory.push({ role: "assistant", content: aTxt });
+        aEl.removeAttribute("id");
+      }
+    },
+    onLiveToolCall: (name, args) => executeClientTool(name, args, {
+      onRenameAI: (n) => refreshIdentityUI({ ...getProfile(), aiName: n }),
+      onMemoryUpdated: refreshSavedMemoryDrawer,
+      onActivateCamera: (m, s) => runCameraScan(m, s, (h) => speakText(h, getProfile(), updateVoiceUIState))
+    }),
+    onStateChange: updateVoiceUIState
+  });
 }
 
 function refreshIdentityUI(p = getProfile()) {

@@ -1,6 +1,14 @@
-let isListening = false, isSpeaking = false, cooldownUntil = 0, lastSpokenText = '';
-let audioCtx = null, analyser = null, micStream = null, vadLoopId = null;
-let currentRec = null, standbyRec = null, speechActive = false, silenceStart = 0;
+import { runLiveBurst, stopLivePlayback, isLivePlaying, closeLiveSocket } from './gemini-live.js';
+
+let isListening = false;
+let isBusyTurn = false;
+let audioCtx = null;
+let micStream = null;
+let processorNode = null;
+let ringBuffer = []; // ~1.0s pre-buffer of 16kHz Int16 PCM chunks
+let activePcmChunks = [];
+let speechActive = false;
+let silenceStart = 0;
 
 const LANG_BCP47 = {
   hi: 'hi-IN', en: 'en-IN', bn: 'bn-IN', mr: 'mr-IN', te: 'te-IN',
@@ -9,94 +17,57 @@ const LANG_BCP47 = {
 };
 
 export const getBcp47 = (code) => LANG_BCP47[code] || 'hi-IN';
-export const isAssistantSpeaking = () => isSpeaking;
+export const isAssistantSpeaking = () => isLivePlaying() || window.speechSynthesis?.speaking;
 
 export function stopSpeaking(onStateChange) {
-  if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch (_) {} }
-  isSpeaking = false;
-  cooldownUntil = performance.now() + 300;
-  if (typeof onStateChange === 'function') onStateChange(isListening ? 'listening' : 'muted');
-}
-
-function cleanSpeechText(raw) {
-  return String(raw || '')
-    .replace(/\$\$[\s\S]+?\$\$|\$[^\n$]+?\$/g, ' formula ')
-    .replace(/\|/g, ' , ').replace(/[-]{2,}/g, ' ').replace(/[*#_`~>]/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-function isSelfEcho(transcript) {
-  if (!lastSpokenText || !transcript) return false;
-  const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim();
-  const heard = norm(transcript), spoken = norm(lastSpokenText);
-  if (heard.length < 4) return false;
-  if (spoken.includes(heard)) return true;
-  const words = heard.split(' '), set = new Set(spoken.split(' '));
-  return words.length >= 3 && words.filter((w) => set.has(w)).length / words.length >= 0.7;
+  stopLivePlayback(onStateChange, isListening);
+  if (window.speechSynthesis) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  }
+  isBusyTurn = false;
 }
 
 export function speakText(text, profile = {}, onStateChange = null) {
-  const spoken = cleanSpeechText(text);
-  if (!spoken || !window.speechSynthesis) return;
-  stopSpeaking();
-  lastSpokenText = spoken;
-  isSpeaking = true;
+  const clean = String(text || '').replace(/[*#_`~>|]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean || !window.speechSynthesis) return;
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(clean);
+  u.lang = getBcp47(profile.languageCode);
   if (typeof onStateChange === 'function') onStateChange('speaking');
-
-  const utter = new SpeechSynthesisUtterance(spoken);
-  const targetLang = getBcp47(profile.languageCode);
-  utter.lang = targetLang;
-  utter.rate = profile.ageGroup === '60+' ? 0.96 : 1.04;
-
-  const voices = window.speechSynthesis.getVoices();
-  const match =
-    voices.find((v) => v.lang.toLowerCase().startsWith(targetLang.toLowerCase()) && /india|swara|lekha|heera|neural/i.test(v.name)) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith(targetLang.slice(0, 2).toLowerCase()));
-  if (match) utter.voice = match;
-
-  const done = () => {
-    isSpeaking = false;
-    cooldownUntil = performance.now() + 450;
-    if (typeof onStateChange === 'function') onStateChange(isListening ? 'listening' : 'muted');
-  };
-  utter.onend = done;
-  utter.onerror = done;
-  window.speechSynthesis.speak(utter);
+  u.onend = () => { if (typeof onStateChange === 'function') onStateChange(isListening ? 'listening' : 'muted'); };
+  u.onerror = u.onend;
+  window.speechSynthesis.speak(u);
 }
 
-function spawnPreBufferRecorder(stream, getProfile, onTranscript) {
-  const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
-  const rec = new MediaRecorder(stream, { mimeType });
-  const chunks = [];
-  let keep = false;
-  let flushTimer = null;
-
-  rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
-  rec.onstop = () => {
-    clearTimeout(flushTimer);
-    if (keep && !isSpeaking && chunks.length) {
-      sendToWhisper(chunks, 'audio/webm', getProfile(), onTranscript);
-    }
-  };
-  rec.start();
-
-  // Recycle idle pre-buffer every 1.4s so opening 300-1400ms of speech is ALWAYS captured
-  flushTimer = setTimeout(() => {
-    if (!keep && rec.state === 'recording') {
-      try { rec.stop(); } catch (_) {}
-      if (isListening && !speechActive) {
-        standbyRec = spawnPreBufferRecorder(stream, getProfile, onTranscript);
-      }
-    }
-  }, 1400);
-
-  return {
-    promote() { keep = true; clearTimeout(flushTimer); },
-    finish() { if (rec.state === 'recording') { try { rec.stop(); } catch (_) {} } },
-    discard() { keep = false; clearTimeout(flushTimer); if (rec.state === 'recording') { try { rec.stop(); } catch (_) {} } }
-  };
+function downsampleTo16kInt16(float32, inputRate) {
+  const ratio = inputRate / 16000;
+  const outLen = Math.floor(float32.length / ratio);
+  const int16 = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const s = Math.max(-1, Math.min(1, float32[Math.floor(i * ratio)]));
+    int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  return int16;
 }
 
-export async function startAlwaysOnListener({ getProfile, onTranscript, onStateChange }) {
+function int16ToBase64(int16Arr) {
+  const bytes = new Uint8Array(int16Arr.buffer);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+export async function startAlwaysOnListener({
+  getProfile,
+  getMemoryStore,
+  getRecentHistory,
+  onLiveTurnStart,
+  onLiveUserTranscript,
+  onLiveAssistantText,
+  onLiveToolCall,
+  onFallbackAudio,
+  onStateChange
+}) {
   if (isListening) {
     if (audioCtx?.state === 'suspended') await audioCtx.resume().catch(() => {});
     return;
@@ -105,7 +76,7 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
 
   try {
     micStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
     });
     isListening = true;
     if (typeof onStateChange === 'function') onStateChange('listening');
@@ -115,84 +86,98 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
     window.addEventListener('pointerdown', () => audioCtx?.resume().catch(() => {}), { once: true });
 
     const source = audioCtx.createMediaStreamSource(micStream);
-    analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 512;
-    source.connect(analyser);
+    processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+    const sampleRate = audioCtx.sampleRate;
+    const RMS_THRESHOLD = 0.022; // Local noise gate (zero API calls below this)
 
-    standbyRec = spawnPreBufferRecorder(micStream, getProfile, onTranscript);
+    processorNode.onaudioprocess = (e) => {
+      if (!isListening || isBusyTurn || isLivePlaying()) return;
 
-    const buf = new Uint8Array(analyser.frequencyBinCount);
-    const RMS_THRESHOLD = 8;
-
-    const tick = () => {
-      if (!isListening || !analyser) return;
-      if (isSpeaking || performance.now() < cooldownUntil) {
-        if (speechActive) { speechActive = false; currentRec?.discard(); currentRec = null; }
-        vadLoopId = requestAnimationFrame(tick);
-        return;
-      }
-
-      analyser.getByteTimeDomainData(buf);
+      const input = e.inputBuffer.getChannelData(0);
       let sq = 0;
-      for (let i = 0; i < buf.length; i++) { const d = buf[i] - 128; sq += d * d; }
-      const rms = Math.sqrt(sq / buf.length);
+      for (let i = 0; i < input.length; i++) sq += input[i] * input[i];
+      const rms = Math.sqrt(sq / input.length);
+
+      const pcm16 = downsampleTo16kInt16(input, sampleRate);
+      const b64 = int16ToBase64(pcm16);
       const now = performance.now();
 
       if (rms > RMS_THRESHOLD) {
         if (!speechActive) {
           speechActive = true;
-          currentRec = standbyRec || spawnPreBufferRecorder(micStream, getProfile, onTranscript);
-          currentRec.promote();
-          standbyRec = null;
+          activePcmChunks = [...ringBuffer]; // Include ~1s pre-speech audio so first syllable is never cut
+          ringBuffer = [];
         }
+        activePcmChunks.push(b64);
         silenceStart = 0;
       } else if (speechActive) {
+        activePcmChunks.push(b64);
         if (!silenceStart) silenceStart = now;
         if (now - silenceStart > 750) {
           speechActive = false;
           silenceStart = 0;
-          currentRec?.finish();
-          currentRec = null;
-          standbyRec = spawnPreBufferRecorder(micStream, getProfile, onTranscript);
+          const burstChunks = [...activePcmChunks];
+          activePcmChunks = [];
+          if (burstChunks.length >= 4) {
+            dispatchLiveSpeechBurst(burstChunks, {
+              getProfile,
+              getMemoryStore,
+              getRecentHistory,
+              onLiveTurnStart,
+              onLiveUserTranscript,
+              onLiveAssistantText,
+              onLiveToolCall,
+              onFallbackAudio,
+              onStateChange
+            });
+          }
         }
+      } else {
+        ringBuffer.push(b64);
+        if (ringBuffer.length > 5) ringBuffer.shift(); // Keep ~1.0s rolling pre-buffer locally
       }
-      vadLoopId = requestAnimationFrame(tick);
     };
-    vadLoopId = requestAnimationFrame(tick);
+
+    source.connect(processorNode);
+    processorNode.connect(audioCtx.destination);
   } catch (_) {
     isListening = false;
     if (typeof onStateChange === 'function') onStateChange('muted');
   }
 }
 
+async function dispatchLiveSpeechBurst(pcmChunks, hooks) {
+  isBusyTurn = true;
+  if (typeof hooks.onLiveTurnStart === 'function') hooks.onLiveTurnStart();
+  try {
+    await runLiveBurst({
+      pcmBase64Chunks: pcmChunks,
+      profile: hooks.getProfile(),
+      savedMemory: hooks.getMemoryStore(),
+      recentHistory: hooks.getRecentHistory(),
+      onUserTranscript: hooks.onLiveUserTranscript,
+      onAssistantText: hooks.onLiveAssistantText,
+      onToolCall: hooks.onLiveToolCall,
+      onStateChange: hooks.onStateChange
+    });
+  } catch (_) {
+    if (typeof hooks.onFallbackAudio === 'function') {
+      await hooks.onFallbackAudio(pcmChunks);
+    }
+  } finally {
+    isBusyTurn = false;
+    if (typeof hooks.onStateChange === 'function' && !isLivePlaying()) {
+      hooks.onStateChange(isListening ? 'listening' : 'muted');
+    }
+  }
+}
+
 export function stopAlwaysOnListener(onStateChange) {
   isListening = false;
   speechActive = false;
-  if (vadLoopId) { cancelAnimationFrame(vadLoopId); vadLoopId = null; }
-  currentRec?.discard(); currentRec = null;
-  standbyRec?.discard(); standbyRec = null;
+  closeLiveSocket();
+  if (processorNode) { try { processorNode.disconnect(); } catch (_) {} processorNode = null; }
   if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
   if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
   if (typeof onStateChange === 'function') onStateChange('muted');
-}
-
-async function sendToWhisper(chunks, mimeType, profile, onTranscript) {
-  try {
-    const blob = new Blob(chunks, { type: mimeType });
-    if (blob.size < 2600) return;
-    const base64 = await new Promise((res, rej) => {
-      const r = new FileReader();
-      r.onloadend = () => res(String(r.result).split(',')[1] || '');
-      r.onerror = rej;
-      r.readAsDataURL(blob);
-    });
-    const resp = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'stt', audioBase64: base64, mimeType, language: profile.languageCode || 'hi' })
-    });
-    const data = await resp.json();
-    const text = (data.text || '').trim();
-    if (text && !isSelfEcho(text) && typeof onTranscript === 'function') onTranscript(text);
-  } catch (_) {}
 }
