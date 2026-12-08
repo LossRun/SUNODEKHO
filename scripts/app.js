@@ -134,6 +134,10 @@ function startLiveMicSession() {
       onMemoryUpdated: refreshSavedMemoryDrawer,
       onActivateCamera: (m, s) => runCameraScan(m, s)
     }),
+    onLiveError: (err) => {
+      setToolActivity(false);
+      appendMessage("assistant", getProfile().aiName, "Live voice error: " + (err?.message || "Connection closed"), true);
+    },
     onStateChange: updateVoiceUIState
   });
 }

@@ -62,7 +62,7 @@ function buildCompactSystemInstruction(profile = {}, savedMemory = {}, recentHis
     .map((m) => `${m.role === 'user' ? 'User' : aiName}: ${String(m.content || '').slice(0, 140)}`)
     .join('\n');
 
-  return `You are "${aiName}", an intelligent, concise personal assistant.
+  return `You are "${aiName}", a helpful personal assistant.
 Current IST Time & Date: ${getIstTimestamp()}. Always compute dates strictly from this timestamp.
 User: ${userName} | City: ${city} | Language: ${lang}
 Saved Memory: ${memText}
@@ -70,7 +70,7 @@ Recent Context:
 ${historySummary || 'New conversation.'}
 
 Rules:
-- Respond directly in ${lang} in clear, natural spoken phrasing (short unless detail is requested).
+- Respond directly in ${lang} in clear, natural spoken phrasing.
 - Use Google Search for live weather, AQI, news, or facts.
 - Call activate_camera if asked to open camera, read medicine/text, or identify something.
 - Call save_kahaan_rakha if asked to remember where something is kept.`;
@@ -161,10 +161,19 @@ function enqueuePcm24k(base64Pcm, onStateChange) {
   };
 }
 
-/**
- * Opens an ephemeral Gemini Live session for ONE speech burst (or text/image turn),
- * streams audio + response, executes any tool call, and auto-closes immediately after turnComplete.
- */
+async function mintSingleUseToken() {
+  const resp = await fetch('/api/live-token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({})
+  });
+  if (!resp.ok) {
+    const errBody = await resp.text().catch(() => '');
+    throw new Error(`Token HTTP ${resp.status}: ${errBody}`);
+  }
+  return resp.json();
+}
+
 export async function runLiveBurst({
   pcmBase64Chunks = [],
   textPrompt = '',
@@ -179,48 +188,58 @@ export async function runLiveBurst({
 }) {
   closeLiveSocket();
 
-  const tokResp = await fetch('/api/live-token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({})
-  });
-  if (!tokResp.ok) throw new Error('Live token unavailable');
-  const { token, models = ['models/gemini-4-live', 'models/gemini-3.8-live'] } = await tokResp.json();
-
+  const models = ['models/gemini-3.8-live', 'models/gemini-4-live'];
   let modelIdx = 0;
 
-  return new Promise((resolve, reject) => {
-    const connectModel = () => {
-      const modelName = models[modelIdx];
+  const attemptModel = async () => {
+    const { token } = await mintSingleUseToken();
+    const modelName = models[modelIdx];
+
+    return new Promise((resolve, reject) => {
       const ws = new WebSocket(`${LIVE_WS_BASE}?access_token=${encodeURIComponent(token)}`);
       activeWs = ws;
 
       let assistantTextAcc = '';
       let userTextAcc = '';
       let gotSetupComplete = false;
+      let settled = false;
+      const isAudioBurst = pcmBase64Chunks.length > 0 && !textPrompt;
+
+      const safetyTimeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          closeLiveSocket();
+          reject(new Error('Gemini Live turn timed out'));
+        }
+      }, 18000);
 
       ws.onopen = () => {
-        ws.send(
-          JSON.stringify({
-            setup: {
-              model: modelName,
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: 'Aoede' }
-                  }
-                }
-              },
-              inputAudioTranscription: {},
-              outputAudioTranscription: {},
-              systemInstruction: {
-                parts: [{ text: buildCompactSystemInstruction(profile, savedMemory, recentHistory) }]
-              },
-              tools: LIVE_TOOLS
+        const setupPayload = {
+          model: modelName,
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: 'Aoede' }
+              }
             }
-          })
-        );
+          },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          systemInstruction: {
+            parts: [{ text: buildCompactSystemInstruction(profile, savedMemory, recentHistory) }]
+          },
+          tools: LIVE_TOOLS
+        };
+
+        // Disable server auto-VAD on pre-recorded bursts so activityStart/activityEnd commits immediately
+        if (isAudioBurst) {
+          setupPayload.realtimeInputConfig = {
+            automaticActivityDetection: { disabled: true }
+          };
+        }
+
+        ws.send(JSON.stringify({ setup: setupPayload }));
       };
 
       ws.onmessage = async (event) => {
@@ -235,7 +254,6 @@ export async function runLiveBurst({
         if (msg.setupComplete && !gotSetupComplete) {
           gotSetupComplete = true;
 
-          // 1. Optional single camera frame
           if (imageBase64) {
             ws.send(
               JSON.stringify({
@@ -246,19 +264,19 @@ export async function runLiveBurst({
             );
           }
 
-          // 2. Stream buffered 16kHz PCM audio chunks
-          for (const b64 of pcmBase64Chunks) {
-            ws.send(
-              JSON.stringify({
-                realtimeInput: {
-                  audio: { mimeType: 'audio/pcm;rate=16000', data: b64 }
-                }
-              })
-            );
-          }
-
-          // 3. Signal end of user turn
-          if (textPrompt) {
+          if (isAudioBurst) {
+            ws.send(JSON.stringify({ realtimeInput: { activityStart: {} } }));
+            for (const b64 of pcmBase64Chunks) {
+              ws.send(
+                JSON.stringify({
+                  realtimeInput: {
+                    audio: { mimeType: 'audio/pcm;rate=16000', data: b64 }
+                  }
+                })
+              );
+            }
+            ws.send(JSON.stringify({ realtimeInput: { activityEnd: {} } }));
+          } else if (textPrompt) {
             ws.send(
               JSON.stringify({
                 clientContent: {
@@ -267,8 +285,6 @@ export async function runLiveBurst({
                 }
               })
             );
-          } else {
-            ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
           }
           return;
         }
@@ -307,34 +323,48 @@ export async function runLiveBurst({
         }
 
         if (sc.turnComplete) {
+          clearTimeout(safetyTimeout);
           if (typeof onAssistantText === 'function' && assistantTextAcc.trim()) {
             onAssistantText(assistantTextAcc.trim(), true);
           }
-          // Close socket immediately after turn completes so ZERO idle quota is used
           idleCloseTimer = setTimeout(() => {
-            closeLiveSocket();
-            resolve({ userText: userTextAcc.trim(), assistantText: assistantTextAcc.trim() });
-          }, 400);
+            if (!settled) {
+              settled = true;
+              closeLiveSocket();
+              resolve({ userText: userTextAcc.trim(), assistantText: assistantTextAcc.trim() });
+            }
+          }, 350);
         }
       };
 
       ws.onerror = () => {
-        if (!gotSetupComplete && modelIdx + 1 < models.length) {
-          modelIdx += 1;
-          connectModel();
-        } else {
+        clearTimeout(safetyTimeout);
+        if (!settled) {
+          settled = true;
           closeLiveSocket();
-          reject(new Error('Gemini Live socket failed'));
+          reject(new Error(`WebSocket error on ${modelName}`));
         }
       };
 
-      ws.onclose = () => {
-        if (gotSetupComplete) {
+      ws.onclose = (ev) => {
+        clearTimeout(safetyTimeout);
+        if (settled) return;
+        settled = true;
+        if (!assistantTextAcc && !userTextAcc) {
+          reject(new Error(`Live closed (${ev.code}${ev.reason ? `: ${ev.reason}` : ''})`));
+        } else {
           resolve({ userText: userTextAcc.trim(), assistantText: assistantTextAcc.trim() });
         }
       };
-    };
+    });
+  };
 
-    connectModel();
-  });
+  while (modelIdx < models.length) {
+    try {
+      return await attemptModel();
+    } catch (err) {
+      modelIdx += 1;
+      if (modelIdx >= models.length) throw err;
+    }
+  }
 }
