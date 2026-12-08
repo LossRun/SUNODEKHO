@@ -1,14 +1,7 @@
-import { runLiveBurst, stopLivePlayback, isLivePlaying, closeLiveSocket } from './gemini-live.js';
-
-let isListening = false;
-let isBusyTurn = false;
-let audioCtx = null;
-let micStream = null;
-let processorNode = null;
-let ringBuffer = [];
-let activePcmChunks = [];
-let speechActive = false;
-let silenceStart = 0;
+let isListening = false, isSpeaking = false, cooldownUntil = 0, lastSpoken = '';
+let audioCtx = null, micStream = null, procNode = null;
+let ringFrames = [], activeFrames = [], speechActive = false, silenceStart = 0;
+let ttsQueue = [], ttsActive = false;
 
 const LANG_BCP47 = {
   hi: 'hi-IN', en: 'en-IN', bn: 'bn-IN', mr: 'mr-IN', te: 'te-IN',
@@ -16,47 +9,94 @@ const LANG_BCP47 = {
   or: 'or-IN', as: 'as-IN', ur: 'ur-IN', mai: 'hi-IN', bho: 'hi-IN'
 };
 
-export const getBcp47 = (code) => LANG_BCP47[code] || 'hi-IN';
-export const isAssistantSpeaking = () => isLivePlaying();
+export const getBcp47 = (c) => LANG_BCP47[c] || 'hi-IN';
+export const isAssistantSpeaking = () => isSpeaking || ttsActive || ttsQueue.length > 0;
 
 export function stopSpeaking(onStateChange) {
-  stopLivePlayback(onStateChange, isListening);
-  isBusyTurn = false;
+  ttsQueue = [];
+  ttsActive = false;
+  isSpeaking = false;
+  cooldownUntil = performance.now() + 450;
+  if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch (_) {} }
+  if (typeof onStateChange === 'function') onStateChange(isListening ? 'listening' : 'muted');
 }
 
-function downsampleTo16kInt16(float32, inputRate) {
+function cleanTts(raw) {
+  return String(raw || '')
+    .replace(/\[SAVE_ITEM:[^\]]+\]|\[OPEN_CAMERA\]/g, '')
+    .replace(/\$\$[\s\S]+?\$\$|\$[^\n$]+?\$/g, ' formula ')
+    .replace(/\|/g, ' , ').replace(/[*#_`~>-]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function enqueueSpeechSentence(sentence, profile = {}, onStateChange = null) {
+  const clean = cleanTts(sentence);
+  if (!clean || !window.speechSynthesis) return;
+  lastSpoken = (lastSpoken + ' ' + clean).slice(-300);
+  ttsQueue.push({ text: clean, profile, onStateChange });
+  pumpTtsQueue();
+}
+
+function pumpTtsQueue() {
+  if (ttsActive || !ttsQueue.length) return;
+  const item = ttsQueue.shift();
+  ttsActive = true;
+  isSpeaking = true;
+  if (typeof item.onStateChange === 'function') item.onStateChange('speaking');
+
+  const u = new SpeechSynthesisUtterance(item.text);
+  const lang = getBcp47(item.profile.languageCode);
+  u.lang = lang;
+  u.rate = item.profile.ageGroup === '60+' ? 0.96 : 1.04;
+  const voices = window.speechSynthesis.getVoices();
+  const v = voices.find((x) => x.lang.toLowerCase().startsWith(lang.toLowerCase()) && /india|swara|lekha|heera|neural/i.test(x.name)) ||
+            voices.find((x) => x.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
+  if (v) u.voice = v;
+
+  const next = () => {
+    ttsActive = false;
+    if (ttsQueue.length) {
+      pumpTtsQueue();
+    } else {
+      isSpeaking = false;
+      cooldownUntil = performance.now() + 600;
+      if (typeof item.onStateChange === 'function') item.onStateChange(isListening ? 'listening' : 'muted');
+    }
+  };
+  u.onend = next;
+  u.onerror = next;
+  window.speechSynthesis.speak(u);
+}
+
+function encodeWav16k(floatChunks, inputRate) {
+  let totalLen = 0;
+  for (const c of floatChunks) totalLen += c.length;
+  const merged = new Float32Array(totalLen);
+  let off = 0;
+  for (const c of floatChunks) { merged.set(c, off); off += c.length; }
+
   const ratio = inputRate / 16000;
-  const outLen = Math.floor(float32.length / ratio);
-  const int16 = new Int16Array(outLen);
+  const outLen = Math.floor(merged.length / ratio);
+  const buf = new ArrayBuffer(44 + outLen * 2);
+  const view = new DataView(buf);
+  const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+
+  writeStr(0, 'RIFF'); view.setUint32(4, 36 + outLen * 2, true); writeStr(8, 'WAVE');
+  writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, 16000, true); view.setUint32(28, 32000, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  writeStr(36, 'data'); view.setUint32(40, outLen * 2, true);
+
+  let pos = 44;
   for (let i = 0; i < outLen; i++) {
-    const s = Math.max(-1, Math.min(1, float32[Math.floor(i * ratio)]));
-    int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)]));
+    view.setInt16(pos, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    pos += 2;
   }
-  return int16;
+  return new Blob([buf], { type: 'audio/wav' });
 }
 
-function int16ToBase64(int16Arr) {
-  const bytes = new Uint8Array(int16Arr.buffer);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin);
-}
-
-export async function startAlwaysOnListener({
-  getProfile,
-  getMemoryStore,
-  getRecentHistory,
-  onLiveTurnStart,
-  onLiveUserTranscript,
-  onLiveAssistantText,
-  onLiveToolCall,
-  onLiveError,
-  onStateChange
-}) {
-  if (isListening) {
-    if (audioCtx?.state === 'suspended') await audioCtx.resume().catch(() => {});
-    return;
-  }
+export async function startAlwaysOnListener({ getProfile, onTranscript, onStateChange }) {
+  if (isListening) { if (audioCtx?.state === 'suspended') await audioCtx.resume().catch(() => {}); return; }
   if (!navigator.mediaDevices?.getUserMedia) return;
 
   try {
@@ -70,97 +110,81 @@ export async function startAlwaysOnListener({
     if (audioCtx.state === 'suspended') await audioCtx.resume().catch(() => {});
     window.addEventListener('pointerdown', () => audioCtx?.resume().catch(() => {}), { once: true });
 
-    const source = audioCtx.createMediaStreamSource(micStream);
-    processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
-    const sampleRate = audioCtx.sampleRate;
-    const RMS_THRESHOLD = 0.045;
+    const src = audioCtx.createMediaStreamSource(micStream);
+    procNode = audioCtx.createScriptProcessor(2048, 1, 1);
+    const rate = audioCtx.sampleRate;
+    const RMS_THRESHOLD = 0.025;
 
-    processorNode.onaudioprocess = (e) => {
-      if (!isListening || isBusyTurn || isLivePlaying()) return;
+    procNode.onaudioprocess = (e) => {
+      if (!isListening) return;
+      if (isAssistantSpeaking() || performance.now() < cooldownUntil) {
+        speechActive = false; activeFrames = []; ringFrames = [];
+        return;
+      }
 
-      const input = e.inputBuffer.getChannelData(0);
+      const frame = new Float32Array(e.inputBuffer.getChannelData(0));
       let sq = 0;
-      for (let i = 0; i < input.length; i++) sq += input[i] * input[i];
-      const rms = Math.sqrt(sq / input.length);
-
-      const pcm16 = downsampleTo16kInt16(input, sampleRate);
-      const b64 = int16ToBase64(pcm16);
+      for (let i = 0; i < frame.length; i++) sq += frame[i] * frame[i];
+      const rms = Math.sqrt(sq / frame.length);
       const now = performance.now();
 
       if (rms > RMS_THRESHOLD) {
         if (!speechActive) {
           speechActive = true;
-          activePcmChunks = [...ringBuffer];
-          ringBuffer = [];
+          activeFrames = [...ringFrames];
+          ringFrames = [];
         }
-        activePcmChunks.push(b64);
+        activeFrames.push(frame);
         silenceStart = 0;
       } else if (speechActive) {
-        activePcmChunks.push(b64);
+        activeFrames.push(frame);
         if (!silenceStart) silenceStart = now;
-        if (now - silenceStart > 750) {
+        if (now - silenceStart > 650) {
           speechActive = false;
           silenceStart = 0;
-          const burstChunks = [...activePcmChunks];
-          activePcmChunks = [];
-          if (burstChunks.length >= 6) {
-            dispatchSingleLiveSession(burstChunks, {
-              getProfile,
-              getMemoryStore,
-              getRecentHistory,
-              onLiveTurnStart,
-              onLiveUserTranscript,
-              onLiveAssistantText,
-              onLiveToolCall,
-              onLiveError,
-              onStateChange
-            });
+          const captured = [...activeFrames];
+          activeFrames = [];
+          if (captured.length >= 6) {
+            transcribeWav(encodeWav16k(captured, rate), getProfile(), onTranscript);
           }
         }
       } else {
-        ringBuffer.push(b64);
-        if (ringBuffer.length > 5) ringBuffer.shift();
+        ringFrames.push(frame);
+        if (ringFrames.length > 14) ringFrames.shift(); // ~0.7s lossless pre-buffer
       }
     };
 
-    source.connect(processorNode);
-    processorNode.connect(audioCtx.destination);
+    src.connect(procNode);
+    procNode.connect(audioCtx.destination);
   } catch (_) {
     isListening = false;
     if (typeof onStateChange === 'function') onStateChange('muted');
   }
 }
 
-async function dispatchSingleLiveSession(pcmChunks, hooks) {
-  isBusyTurn = true;
-  if (typeof hooks.onLiveTurnStart === 'function') hooks.onLiveTurnStart();
-  try {
-    await runLiveBurst({
-      pcmBase64Chunks: pcmChunks,
-      profile: hooks.getProfile(),
-      savedMemory: hooks.getMemoryStore(),
-      recentHistory: hooks.getRecentHistory(),
-      onUserTranscript: hooks.onLiveUserTranscript,
-      onAssistantText: hooks.onLiveAssistantText,
-      onToolCall: hooks.onLiveToolCall,
-      onStateChange: hooks.onStateChange
-    });
-  } catch (err) {
-    if (typeof hooks.onLiveError === 'function') hooks.onLiveError(err);
-  } finally {
-    isBusyTurn = false;
-    if (typeof hooks.onStateChange === 'function' && !isLivePlaying()) {
-      hooks.onStateChange(isListening ? 'listening' : 'muted');
-    }
-  }
-}
-
 export function stopAlwaysOnListener(onStateChange) {
-  isListening = false;
-  speechActive = false;
-  closeLiveSocket();
-  if (processorNode) { try { processorNode.disconnect(); } catch (_) {} processorNode = null; }
+  isListening = false; speechActive = false;
+  if (procNode) { try { procNode.disconnect(); } catch (_) {} procNode = null; }
   if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
   if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
   if (typeof onStateChange === 'function') onStateChange('muted');
+}
+
+async function transcribeWav(wavBlob, profile, onTranscript) {
+  try {
+    const b64 = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onloadend = () => res(String(r.result).split(',')[1] || '');
+      r.onerror = rej;
+      r.readAsDataURL(wavBlob);
+    });
+    const resp = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'stt', audioBase64: b64, language: profile.languageCode || 'hi' })
+    });
+    const data = await resp.json();
+    const text = (data.text || '').trim();
+    if (text && text.length > 1 && typeof onTranscript === 'function') onTranscript(text);
+  } catch (_) {}
 }

@@ -1,7 +1,6 @@
 import { getProfile, saveProfile, getMemoryStore, clearAllLocalData, executeClientTool } from './tools.js';
 import { runCameraScan, stopCamera, toggleTorch, captureImmediately, isCameraOpen } from './vision.js';
-import { startAlwaysOnListener, stopAlwaysOnListener, stopSpeaking, isAssistantSpeaking, getBcp47 } from './audio-vad.js';
-import { runLiveBurst } from './gemini-live.js';
+import { startAlwaysOnListener, stopAlwaysOnListener, enqueueSpeechSentence, stopSpeaking, isAssistantSpeaking, getBcp47 } from './audio-vad.js';
 
 const LANGUAGES = [
   { code: 'hi', native: 'हिन्दी', latin: 'Hindi' }, { code: 'en', native: 'English', latin: 'English' },
@@ -99,54 +98,11 @@ function bindOnboardingEvents() {
   document.querySelectorAll('.voice-fill-btn').forEach((b) => b.addEventListener('click', () => { const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR || !$(b.dataset.target)) return; const r = new SR(); r.lang = getBcp47(draftProfile.languageCode); r.onresult = (e) => { const v = e.results?.[0]?.[0]?.transcript?.trim(); if (v) $(b.dataset.target).value = v; }; r.start(); }));
 }
 
-function startLiveMicSession() {
-  startAlwaysOnListener({
-    getProfile,
-    getMemoryStore,
-    getRecentHistory: () => conversationHistory,
-    onLiveTurnStart: () => { $('welcome-hero').classList.add('hidden'); setToolActivity(true, 'Gemini Live...'); },
-    onLiveUserTranscript: (uTxt) => {
-      if (!uTxt) return;
-      if (/^(रुकें?|रुको|चुप|stop|ruko)$/i.test(uTxt)) return stopSpeaking(updateVoiceUIState);
-      if (/(कैमरा खोल|open camera|camera kholo)/i.test(uTxt)) return void triggerDirectCameraScan('ocr_document');
-      let uEl = document.getElementById('live-user-bubble');
-      if (!uEl) { appendMessage('user', getProfile().userName || 'आप', uTxt); uEl = $('message-list').lastElementChild; uEl.id = 'live-user-bubble'; }
-      else { uEl.querySelector('.msg-body').innerHTML = formatRichMessageHtml(uTxt); }
-    },
-    onLiveAssistantText: (aTxt, isDone) => {
-      setToolActivity(false);
-      let aEl = document.getElementById('live-ai-bubble');
-      if (!aEl) { appendMessage('assistant', getProfile().aiName, aTxt); aEl = $('message-list').lastElementChild; aEl.id = 'live-ai-bubble'; }
-      else {
-        const b = aEl.querySelector('.msg-body');
-        b.innerHTML = formatRichMessageHtml(aTxt);
-        if (window.renderMathInElement) window.renderMathInElement(b, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
-      }
-      if (isDone) {
-        const uEl = document.getElementById('live-user-bubble');
-        if (uEl) { conversationHistory.push({ role: 'user', content: uEl.querySelector('.msg-body').textContent }); uEl.removeAttribute('id'); }
-        if (aTxt) conversationHistory.push({ role: 'assistant', content: aTxt });
-        aEl.removeAttribute('id');
-      }
-    },
-    onLiveToolCall: (name, args) => executeClientTool(name, args, {
-      onRenameAI: (n) => refreshIdentityUI({ ...getProfile(), aiName: n }),
-      onMemoryUpdated: refreshSavedMemoryDrawer,
-      onActivateCamera: (m, s) => runCameraScan(m, s)
-    }),
-    onLiveError: (err) => {
-      setToolActivity(false);
-      appendMessage("assistant", getProfile().aiName, "Live voice error: " + (err?.message || "Connection closed"), true);
-    },
-    onStateChange: updateVoiceUIState
-  });
-}
-
 function enterWorkspace() {
   const p = getProfile();
   document.body.classList.toggle('senior-mode', p.ageGroup === '60+');
   applyTranslations(p.languageCode); refreshIdentityUI(p); refreshSavedMemoryDrawer(); showView('home');
-  if (micEnabled) startLiveMicSession();
+  if (micEnabled) startAlwaysOnListener({ getProfile, onTranscript: handleUserQuery, onStateChange: updateVoiceUIState });
 }
 
 function refreshIdentityUI(p = getProfile()) {
@@ -178,7 +134,7 @@ async function triggerDirectCameraScan(mode = 'ocr_document') {
     appendMessage('assistant', p.aiName, scan?.error || 'Camera could not start.', true);
     return;
   }
-  await handleUserQuery(`Camera scan result (${scan.provider || 'vision'}): ${scan.analysis}`, true);
+  await handleUserQuery(`Camera scan result: ${scan.analysis}`, true);
 }
 
 function bindWorkspaceEvents() {
@@ -186,7 +142,7 @@ function bindWorkspaceEvents() {
   document.querySelectorAll('.quick-card').forEach((c) => c.addEventListener('click', () => {
     const a = c.dataset.action, p = getProfile();
     if (a === 'scan_medicine') triggerDirectCameraScan('expiry_label');
-    else if (a === 'kahaan_rakha') handleUserQuery('मैंने क्या-क्या कहाँ रखा है या सेव किया है, बताएं।');
+    else if (a === 'kahaan_rakha') handleUserQuery('मैंने क्या-क्या कहाँ रखा है, बताएं।');
     else if (a === 'scam_check') { $('text-input-bar').classList.remove('hidden'); $('chat-text-input').placeholder = 'SMS या लिंक यहाँ पेस्ट करें...'; $('chat-text-input').focus(); }
     else if (a === 'weather_aqi') handleUserQuery(`आज ${p.city || 'Noida'} में मौसम और AQI कैसा है?`);
   }));
@@ -197,13 +153,13 @@ function bindWorkspaceEvents() {
   $('capture-now-btn').addEventListener('click', async () => {
     setToolActivity(true, 'Reading photo...');
     const scan = await captureImmediately('ocr_document');
-    if (scan?.success) await handleUserQuery(`Camera scan result (${scan.provider || 'vision'}): ${scan.analysis}`, true);
+    if (scan?.success) await handleUserQuery(`Camera scan result: ${scan.analysis}`, true);
     else setToolActivity(false);
   });
 
   $('dock-mic-btn').addEventListener('click', () => {
     micEnabled = !micEnabled;
-    if (micEnabled) startLiveMicSession();
+    if (micEnabled) startAlwaysOnListener({ getProfile, onTranscript: handleUserQuery, onStateChange: updateVoiceUIState });
     else { stopSpeaking(); stopAlwaysOnListener(updateVoiceUIState); }
   });
 
@@ -260,52 +216,91 @@ async function handleUserQuery(userText, isInternalScan = false) {
   if (/^(रुकें?|रुको|चुप|stop|ruko|quiet)$/i.test(clean)) return stopSpeaking(updateVoiceUIState);
   if (/^(कैमरा बंद|camera band|close camera)$/i.test(clean)) return stopCamera('voice_closed');
   if (/^(टॉर्च चलाओ|टॉर्च ऑन|torch on|flashlight on)$/i.test(clean)) return void (await toggleTorch());
+  if (/(कैमरा खोल|कैमरा ऑन|open camera|camera kholo)/i.test(clean)) return void (await triggerDirectCameraScan('ocr_document'));
 
   if (isProcessingTurn) return;
   isProcessingTurn = true;
+  stopSpeaking();
 
   const profile = getProfile();
   const savedMemory = getMemoryStore();
   $('welcome-hero').classList.add('hidden');
   appendMessage('user', profile.userName || 'आप', isInternalScan ? 'कैमरा स्कैन' : clean);
   conversationHistory.push({ role: 'user', content: clean });
-  if (conversationHistory.length > 16) conversationHistory = conversationHistory.slice(-16);
+  if (conversationHistory.length > 10) conversationHistory = conversationHistory.slice(-10);
 
   setToolActivity(true, profile.languageCode === 'en' ? 'Thinking...' : 'सोच रहा हूँ...');
 
   try {
-    let aEl = null;
-    await runLiveBurst({
-      textPrompt: clean,
-      profile,
-      savedMemory,
-      recentHistory: conversationHistory,
-      onAssistantText: (aTxt, isDone) => {
-        setToolActivity(false);
-        if (!aEl) { appendMessage('assistant', profile.aiName, aTxt); aEl = $('message-list').lastElementChild; }
-        else {
-          const b = aEl.querySelector('.msg-body');
-          b.innerHTML = formatRichMessageHtml(aTxt);
-          if (window.renderMathInElement) window.renderMathInElement(b, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
-        }
-        if (isDone && aTxt) conversationHistory.push({ role: 'assistant', content: aTxt });
-      },
-      onToolCall: (name, args) => executeClientTool(name, args, {
-        onRenameAI: (n) => refreshIdentityUI({ ...getProfile(), aiName: n }),
-        onMemoryUpdated: refreshSavedMemoryDrawer,
-        onActivateCamera: (m, s) => runCameraScan(m, s)
-      }),
-      onStateChange: updateVoiceUIState
+    const resp = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: conversationHistory, profile, savedMemory })
     });
+    if (!resp.ok) throw new Error('Stream failed');
+
     setToolActivity(false);
+    appendMessage('assistant', profile.aiName, '');
+    const card = $('message-list').lastElementChild;
+    const bodyEl = card.querySelector('.msg-body');
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let fullText = '', speechBuf = '', sseBuf = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sseBuf += decoder.decode(value, { stream: true });
+      const lines = sseBuf.split('\n');
+      sseBuf = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const json = JSON.parse(payload);
+          const delta = json.choices?.[0]?.delta?.content || '';
+          if (!delta) continue;
+          fullText += delta;
+          speechBuf += delta;
+
+          const displayClean = fullText.replace(/\[SAVE_ITEM:[^\]]+\]|\[OPEN_CAMERA\]/g, '').trim();
+          bodyEl.innerHTML = formatRichMessageHtml(displayClean);
+          $('chat-stage').scrollTop = $('chat-stage').scrollHeight;
+
+          const splitMatch = speechBuf.match(/^(.*?[।.?!\n])\s*(.*)$/s);
+          if (splitMatch && splitMatch[1].trim().length >= 8) {
+            enqueueSpeechSentence(splitMatch[1], profile, updateVoiceUIState);
+            speechBuf = splitMatch[2] || '';
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (speechBuf.trim()) enqueueSpeechSentence(speechBuf, profile, updateVoiceUIState);
+    if (window.renderMathInElement) {
+      window.renderMathInElement(bodyEl, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
+    }
+
+    const saveMatch = fullText.match(/\[SAVE_ITEM:\s*([^|\]]+)\|\s*([^\]]+)\]/i);
+    if (saveMatch) {
+      await executeClientTool('save_kahaan_rakha', { item_name: saveMatch[1].trim(), location_note: saveMatch[2].trim() }, { onMemoryUpdated: refreshSavedMemoryDrawer });
+    }
+    if (/\[OPEN_CAMERA\]/i.test(fullText)) {
+      setTimeout(() => triggerDirectCameraScan('ocr_document'), 400);
+    }
+
+    const finalClean = fullText.replace(/\[SAVE_ITEM:[^\]]+\]|\[OPEN_CAMERA\]/g, '').trim();
+    if (finalClean) conversationHistory.push({ role: 'assistant', content: finalClean });
   } catch {
     setToolActivity(false);
-    const resp = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: conversationHistory, profile }) });
-    const data = await resp.json().catch(() => ({}));
-    const fb = data.reply || (profile.languageCode === 'en' ? 'Connection issue. Please try again.' : 'कनेक्शन में दिक्कत आई, दोबारा कोशिश करें।');
-    appendMessage('assistant', profile.aiName, fb, !data.reply);
-    if (data.reply) conversationHistory.push({ role: 'assistant', content: data.reply });
-  } finally { isProcessingTurn = false; }
+    appendMessage('assistant', profile.aiName, 'नेटवर्क में दिक्कत आई, कृपया दोबारा बोलें।', true);
+  } finally {
+    isProcessingTurn = false;
+  }
 }
 
 function setToolActivity(v, t = '') { $('tool-activity-text').textContent = t; $('tool-activity-bar').classList.toggle('hidden', !v); }
