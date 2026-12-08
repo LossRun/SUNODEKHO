@@ -77,7 +77,7 @@ Rules:
 }
 
 const LIVE_TOOLS = [
-  { googleSearch: {} },
+  
   {
     functionDeclarations: [
       {
@@ -188,7 +188,7 @@ export async function runLiveBurst({
 }) {
   closeLiveSocket();
 
-  const models = ['models/gemini-3.8-live', 'models/gemini-4-live'];
+  const models = ['models/gemini-2.5-flash-native-audio-latest', 'models/gemini-2.5-flash-preview-native-audio-dialog'];
   let modelIdx = 0;
 
   const attemptModel = async () => {
