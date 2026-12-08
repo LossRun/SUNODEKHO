@@ -95,9 +95,12 @@ function encodeWav16k(floatChunks, inputRate) {
   view.setUint16(32, 2, true); view.setUint16(34, 16, true);
   writeStr(36, 'data'); view.setUint32(40, outLen * 2, true);
 
+  let peak = 0.01;
+  for (let i = 0; i < merged.length; i++) { const a = Math.abs(merged[i]); if (a > peak) peak = a; }
+  const gain = Math.min(4.5, 0.85 / peak);
   let pos = 44;
   for (let i = 0; i < outLen; i++) {
-    const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)]));
+    const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] * gain));
     view.setInt16(pos, s < 0 ? s * 0x8000 : s * 0x7fff, true);
     pos += 2;
   }
@@ -145,7 +148,7 @@ export async function startAlwaysOnListener(hooks) {
     const src = audioCtx.createMediaStreamSource(micStream);
     procNode = audioCtx.createScriptProcessor(2048, 1, 1);
     const rate = audioCtx.sampleRate;
-    const RMS_THRESHOLD = 0.008;
+    const RMS_THRESHOLD = 0.013;
 
     procNode.onaudioprocess = (e) => {
       if (!isListening || !audioCtx || audioCtx.state === 'suspended') return;
@@ -178,7 +181,7 @@ export async function startAlwaysOnListener(hooks) {
           if (typeof onStateChange === 'function') onStateChange('listening');
           const captured = [...activeFrames];
           activeFrames = [];
-          if (captured.length >= 5) {
+          if (captured.length >= 9) {
             transcribeWav(encodeWav16k(captured, rate), getProfile(), onTranscript);
           }
         }

@@ -1,3 +1,5 @@
+let keyRotator = 0;
+
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -17,6 +19,13 @@ export default async function handler(req, res) {
   }
 }
 
+function getRotatedKeys(envNames) {
+  const keys = envNames.map((n) => process.env[n]).filter(Boolean);
+  if (keys.length <= 1) return keys;
+  const idx = keyRotator++ % keys.length;
+  return [...keys.slice(idx), ...keys.slice(0, idx)];
+}
+
 function getIstClock() {
   return new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata',
@@ -30,17 +39,21 @@ function buildSystemPrompt(profile = {}, savedMemory = {}) {
   const userName = profile.userName || 'User';
   const lang = profile.languageName || 'Hindi';
   const city = profile.city || 'Noida';
+  const style = profile.style || 'warm';
   const mem = Object.entries(savedMemory.kahaan_rakha || {})
     .map(([k, v]) => `${v.item || k}: ${v.location}`).join('; ') || 'None';
 
-  return `You are "${aiName}", a helpful personal assistant in India.
+  return `You are "${aiName}", an intelligent, obedient personal assistant in India.
 Current IST Time & Date: ${getIstClock()}.
-User: ${userName} | City: ${city} | Language: ${lang} | Saved Items: ${mem}
-Rules:
-- Reply directly in ${lang}. Keep answers clear, accurate, and natural for voice (2-4 short sentences unless detail is requested).
-- Use **bold** for key facts and $...$ for math formulas.
-- If user asks to remember where an item is kept, append [SAVE_ITEM: item_name | location].
-- If user asks to open camera or scan something, append [OPEN_CAMERA].`;
+User Profile: Name=${userName}, City=${city}, Preferred Language=${lang}, Style=${style}.
+Saved Items: ${mem}.
+
+STRICT INSTRUCTIONS:
+1. Follow every instruction from the user accurately and directly without excuses or filler.
+2. Reply in ${lang} (match Hinglish/English if the user speaks English). Keep responses crisp (2-4 sentences) unless detailed steps are requested.
+3. Use **bold** for key terms and $...$ for math formulas.
+4. If the user asks to remember where something is kept, append [SAVE_ITEM: item_name | location] at the very end.
+5. If the user asks to open the camera or scan something, append [OPEN_CAMERA] at the very end.`;
 }
 
 async function handleStreamChat(body, res) {
@@ -49,8 +62,15 @@ async function handleStreamChat(body, res) {
   const trimmed = messages.slice(-8);
   const errors = [];
 
-  const groqKeys = [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY_2].filter(Boolean);
-  for (const model of ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile']) {
+  const groqKeys = getRotatedKeys(['GROQ_API_KEY', 'GROQ_API_KEY_2']);
+  // High-TPM & high-instruction-following model chain
+  const groqModels = [
+    'llama-3.3-70b-versatile',
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'openai/gpt-oss-120b'
+  ];
+
+  for (const model of groqModels) {
     for (const key of groqKeys) {
       try {
         const upstream = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -60,8 +80,8 @@ async function handleStreamChat(body, res) {
             model,
             messages: [{ role: 'system', content: sys }, ...trimmed],
             stream: true,
-            temperature: 0.3,
-            max_tokens: 650
+            temperature: 0.25,
+            max_tokens: 700
           })
         });
         if (!upstream.ok) { errors.push(`Groq(${model}): ${upstream.status}`); continue; }
@@ -80,7 +100,7 @@ async function handleStreamChat(body, res) {
     }
   }
 
-  const googleKeys = [process.env.GOOGLE_API_KEY, process.env.GOOGLE_API_KEY_2].filter(Boolean);
+  const googleKeys = getRotatedKeys(['GOOGLE_API_KEY', 'GOOGLE_API_KEY_2']);
   for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
     for (const key of googleKeys) {
       try {
@@ -92,7 +112,7 @@ async function handleStreamChat(body, res) {
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: sys }] },
               contents: trimmed.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-              generationConfig: { temperature: 0.3, maxOutputTokens: 650 }
+              generationConfig: { temperature: 0.25, maxOutputTokens: 700 }
             })
           }
         );
@@ -107,21 +127,23 @@ async function handleStreamChat(body, res) {
     }
   }
 
-  return res.status(502).json({ error: errors.join(' | ') || 'No API keys configured in Vercel' });
+  return res.status(502).json({ error: errors.join(' | ') || 'No API keys configured' });
 }
 
 async function handleSTT(body, res) {
-  const { audioBase64, language = 'hi' } = body;
+  const { audioBase64 } = body;
   if (!audioBase64) return res.status(400).json({ error: 'Missing audio' });
-  const groqKeys = [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY_2].filter(Boolean);
+  const groqKeys = getRotatedKeys(['GROQ_API_KEY', 'GROQ_API_KEY_2']);
   const buf = Buffer.from(audioBase64, 'base64');
 
+  // Full 32-layer whisper-large-v3 with auto language detection for accurate Hindi + English + Hinglish
   for (const key of groqKeys) {
     try {
       const form = new FormData();
       form.append('file', new Blob([buf], { type: 'audio/wav' }), 'speech.wav');
-      form.append('model', 'whisper-large-v3-turbo');
-      if (language) form.append('language', language);
+      form.append('model', 'whisper-large-v3');
+      form.append('temperature', '0');
+      form.append('prompt', 'Namaste, यह हिन्दी और English (Hinglish) की स्पष्ट बातचीत है। Noida, Sector 51, DekhoSuno, camera, medicine, weather, time.');
       form.append('response_format', 'json');
       const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
         method: 'POST',
@@ -130,12 +152,16 @@ async function handleSTT(body, res) {
       });
       if (!r.ok) continue;
       const d = await r.json();
-      if (d.text) return res.status(200).json({ text: d.text });
+      const clean = (d.text || '').trim();
+      // Filter common Whisper silence hallucinations
+      if (clean && !/^(thank you|thanks for watching|you|bye|\.+)$/i.test(clean)) {
+        return res.status(200).json({ text: clean });
+      }
     } catch (_) {}
   }
 
-  // Fallback STT via Gemini 2.5 Flash if Groq Whisper is busy
-  const googleKeys = [process.env.GOOGLE_API_KEY, process.env.GOOGLE_API_KEY_2].filter(Boolean);
+  // Fallback to Gemini 2.5 Flash native audio transcription
+  const googleKeys = getRotatedKeys(['GOOGLE_API_KEY', 'GOOGLE_API_KEY_2']);
   for (const key of googleKeys) {
     try {
       const r = await fetch(
@@ -145,7 +171,7 @@ async function handleSTT(body, res) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [
-              { text: 'Transcribe this spoken audio accurately in its original language (Hindi/English). Output ONLY the spoken words, nothing else.' },
+              { text: 'Transcribe this spoken audio word-for-word in Hindi or English as spoken. Output ONLY the exact transcript, nothing else. If there is no clear speech, output empty.' },
               { inlineData: { mimeType: 'audio/wav', data: audioBase64 } }
             ] }]
           })
@@ -158,13 +184,13 @@ async function handleSTT(body, res) {
     } catch (_) {}
   }
 
-  return res.status(502).json({ error: 'STT failed' });
+  return res.status(200).json({ text: '' });
 }
 
 async function handleVision(body, res) {
   const { imageBase64, prompt = 'Read all visible text clearly and identify the object or medicine.' } = body;
   if (!imageBase64) return res.status(400).json({ error: 'Missing image' });
-  const googleKeys = [process.env.GOOGLE_API_KEY, process.env.GOOGLE_API_KEY_2].filter(Boolean);
+  const googleKeys = getRotatedKeys(['GOOGLE_API_KEY', 'GOOGLE_API_KEY_2']);
   for (const key of googleKeys) {
     try {
       const r = await fetch(
