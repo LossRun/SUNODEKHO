@@ -238,7 +238,7 @@ async function handleUserQuery(userText, isInternalScan = false) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: conversationHistory, profile, savedMemory })
     });
-    if (!resp.ok) throw new Error('Stream failed');
+    if (!resp.ok) { const e = await resp.json().catch(() => ({})); throw new Error(e.error || ('HTTP ' + resp.status)); }
 
     setToolActivity(false);
     appendMessage('assistant', profile.aiName, '');
@@ -296,9 +296,9 @@ async function handleUserQuery(userText, isInternalScan = false) {
 
     const finalClean = fullText.replace(/\[SAVE_ITEM:[^\]]+\]|\[OPEN_CAMERA\]/g, '').trim();
     if (finalClean) conversationHistory.push({ role: 'assistant', content: finalClean });
-  } catch {
+  } catch (err) {
     setToolActivity(false);
-    appendMessage('assistant', profile.aiName, 'नेटवर्क में दिक्कत आई, कृपया दोबारा बोलें।', true);
+    appendMessage('assistant', profile.aiName, 'API Error: ' + (err?.message || 'Failed'), true);
   } finally {
     isProcessingTurn = false;
   }

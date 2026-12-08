@@ -1,7 +1,7 @@
 let isListening = false, isSpeaking = false, cooldownUntil = 0;
 let audioCtx = null, micStream = null, procNode = null;
 let ringFrames = [], activeFrames = [], speechActive = false, silenceStart = 0;
-let ttsQueue = [], ttsActive = false;
+let ttsQueue = [], ttsActive = false, pendingHooks = null;
 
 const LANG_BCP47 = {
   hi: 'hi-IN', en: 'en-IN', bn: 'bn-IN', mr: 'mr-IN', te: 'te-IN',
@@ -11,9 +11,13 @@ const LANG_BCP47 = {
 
 export const getBcp47 = (c) => LANG_BCP47[c] || 'hi-IN';
 export const isAssistantSpeaking = () => isSpeaking || ttsActive || ttsQueue.length > 0;
-export const isAudioContextSuspended = () => Boolean(audioCtx && audioCtx.state === 'suspended');
+export const isAudioContextSuspended = () => !audioCtx || audioCtx.state === 'suspended';
 
 export async function resumeAudioIfNeeded() {
+  if (!isListening && pendingHooks) {
+    await startAlwaysOnListener(pendingHooks);
+    return;
+  }
   if (audioCtx && audioCtx.state === 'suspended') {
     await audioCtx.resume().catch(() => {});
   }
@@ -60,9 +64,8 @@ function pumpTtsQueue() {
 
   const next = () => {
     ttsActive = false;
-    if (ttsQueue.length) {
-      pumpTtsQueue();
-    } else {
+    if (ttsQueue.length) pumpTtsQueue();
+    else {
       isSpeaking = false;
       cooldownUntil = performance.now() + 550;
       if (typeof item.onStateChange === 'function') item.onStateChange(isListening ? 'listening' : 'muted');
@@ -101,9 +104,19 @@ function encodeWav16k(floatChunks, inputRate) {
   return new Blob([buf], { type: 'audio/wav' });
 }
 
-export async function startAlwaysOnListener({ getProfile, onTranscript, onStateChange }) {
-  if (isListening) {
-    await resumeAudioIfNeeded();
+export async function startAlwaysOnListener(hooks) {
+  pendingHooks = hooks;
+  const { getProfile, onTranscript, onStateChange } = hooks;
+
+  const armOnFirstGesture = () => {
+    ['pointerdown', 'touchstart', 'click'].forEach((evt) =>
+      window.removeEventListener(evt, armOnFirstGesture)
+    );
+    startAlwaysOnListener(hooks);
+  };
+
+  if (isListening && audioCtx) {
+    if (audioCtx.state === 'suspended') await audioCtx.resume().catch(() => {});
     if (typeof onStateChange === 'function') onStateChange('listening');
     return;
   }
@@ -113,24 +126,29 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
     micStream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
     });
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') {
+      await audioCtx.resume().catch(() => {});
+    }
+    if (audioCtx.state === 'suspended') {
+      // Browser blocked autoplay before user touch — arm on very first tap
+      ['pointerdown', 'touchstart', 'click'].forEach((evt) =>
+        window.addEventListener(evt, armOnFirstGesture, { once: true, passive: true })
+      );
+      if (typeof onStateChange === 'function') onStateChange('muted');
+      return;
+    }
+
     isListening = true;
     if (typeof onStateChange === 'function') onStateChange('listening');
-
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    await resumeAudioIfNeeded();
-
-    const unlock = () => resumeAudioIfNeeded();
-    ['pointerdown', 'touchstart', 'click'].forEach((evt) =>
-      window.addEventListener(evt, unlock, { passive: true })
-    );
 
     const src = audioCtx.createMediaStreamSource(micStream);
     procNode = audioCtx.createScriptProcessor(2048, 1, 1);
     const rate = audioCtx.sampleRate;
-    const RMS_THRESHOLD = 0.0085; // Calibrated for Android Chrome mobile mic
+    const RMS_THRESHOLD = 0.008;
 
     procNode.onaudioprocess = (e) => {
-      if (!isListening || audioCtx.state === 'suspended') return;
+      if (!isListening || !audioCtx || audioCtx.state === 'suspended') return;
       if (isAssistantSpeaking() || performance.now() < cooldownUntil) {
         speechActive = false; activeFrames = []; ringFrames = [];
         return;
@@ -174,6 +192,9 @@ export async function startAlwaysOnListener({ getProfile, onTranscript, onStateC
     procNode.connect(audioCtx.destination);
   } catch (_) {
     isListening = false;
+    ['pointerdown', 'touchstart', 'click'].forEach((evt) =>
+      window.addEventListener(evt, armOnFirstGesture, { once: true, passive: true })
+    );
     if (typeof onStateChange === 'function') onStateChange('muted');
   }
 }
