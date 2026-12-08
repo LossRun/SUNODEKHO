@@ -133,34 +133,28 @@ async function handleStreamChat(body, res) {
 async function handleSTT(body, res) {
   const { audioBase64 } = body;
   if (!audioBase64) return res.status(400).json({ error: 'Missing audio' });
-  const groqKeys = getRotatedKeys(['GROQ_API_KEY', 'GROQ_API_KEY_2']);
-  const buf = Buffer.from(audioBase64, 'base64');
 
-  // Full 32-layer whisper-large-v3 with auto language detection for accurate Hindi + English + Hinglish
-  for (const key of groqKeys) {
+  // 1. Optional Sarvam AI (if SARVAM_API_KEY is added in Vercel)
+  if (process.env.SARVAM_API_KEY) {
     try {
+      const buf = Buffer.from(audioBase64, 'base64');
       const form = new FormData();
       form.append('file', new Blob([buf], { type: 'audio/wav' }), 'speech.wav');
-      form.append('model', 'whisper-large-v3');
-      form.append('temperature', '0');
-      form.append('prompt', 'Namaste, यह हिन्दी और English (Hinglish) की स्पष्ट बातचीत है। Noida, Sector 51, DekhoSuno, camera, medicine, weather, time.');
-      form.append('response_format', 'json');
-      const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      form.append('model', 'saarika:v2.5');
+      form.append('language_code', 'hi-IN');
+      const r = await fetch('https://api.sarvam.ai/speech-to-text', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${key}` },
+        headers: { 'api-subscription-key': process.env.SARVAM_API_KEY },
         body: form
       });
-      if (!r.ok) continue;
-      const d = await r.json();
-      const clean = (d.text || '').trim();
-      // Filter common Whisper silence hallucinations
-      if (clean && !/^(thank you|thanks for watching|you|bye|\.+)$/i.test(clean)) {
-        return res.status(200).json({ text: clean });
+      if (r.ok) {
+        const d = await r.json();
+        if (d.transcript?.trim()) return res.status(200).json({ text: d.transcript.trim() });
       }
     } catch (_) {}
   }
 
-  // Fallback to Gemini 2.5 Flash native audio transcription
+  // 2. Primary: Gemini 2.5 Flash Native Audio (much stronger at Hindi & Hinglish than Whisper)
   const googleKeys = getRotatedKeys(['GOOGLE_API_KEY', 'GOOGLE_API_KEY_2']);
   for (const key of googleKeys) {
     try {
@@ -170,17 +164,48 @@ async function handleSTT(body, res) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ parts: [
-              { text: 'Transcribe this spoken audio word-for-word in Hindi or English as spoken. Output ONLY the exact transcript, nothing else. If there is no clear speech, output empty.' },
-              { inlineData: { mimeType: 'audio/wav', data: audioBase64 } }
-            ] }]
+            contents: [{
+              parts: [
+                {
+                  text: 'Listen carefully to this Indian user speaking Hindi, English, or Hinglish. Transcribe the exact spoken words accurately in Devanagari (for Hindi) and Latin script (for English words). Output ONLY the exact transcription with no extra commentary. If the audio is silent or unintelligible noise, output EMPTY.'
+                },
+                { inlineData: { mimeType: 'audio/wav', data: audioBase64 } }
+              ]
+            }],
+            generationConfig: { temperature: 0, maxOutputTokens: 200 }
           })
         }
       );
       if (!r.ok) continue;
       const d = await r.json();
-      const text = d.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
-      if (text) return res.status(200).json({ text });
+      const text = (d.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '').trim();
+      if (text && text !== 'EMPTY' && !/^empty$/i.test(text)) {
+        return res.status(200).json({ text });
+      }
+    } catch (_) {}
+  }
+
+  // 3. Fallback: Groq whisper-large-v3
+  const groqKeys = getRotatedKeys(['GROQ_API_KEY', 'GROQ_API_KEY_2']);
+  const buf = Buffer.from(audioBase64, 'base64');
+  for (const key of groqKeys) {
+    try {
+      const form = new FormData();
+      form.append('file', new Blob([buf], { type: 'audio/wav' }), 'speech.wav');
+      form.append('model', 'whisper-large-v3');
+      form.append('temperature', '0');
+      form.append('response_format', 'json');
+      const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}` },
+        body: form
+      });
+      if (!r.ok) continue;
+      const d = await r.json();
+      const clean = (d.text || '').trim();
+      if (clean && !/^(thank you|thanks for watching|you|bye|\.+)$/i.test(clean)) {
+        return res.status(200).json({ text: clean });
+      }
     } catch (_) {}
   }
 
