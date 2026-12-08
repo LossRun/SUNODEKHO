@@ -15,33 +15,27 @@ const LANGUAGES = [
 
 const UI_STRINGS = {
   hi: {
-    step2_kicker: 'चरण 2 / 5', step2_title: 'आप मुझे किस नाम से बुलाना चाहेंगे?',
-    step2_desc: 'कोई भी अपनापन भरा नाम रखें—या Skip दबाकर DekhoSuno रहने दें।',
-    step3_kicker: 'चरण 3 / 5', step3_title: 'अपने बारे में थोड़ा बताएं',
-    step3_desc: 'इससे मैं आपकी गति और सम्मान के साथ बात कर पाऊँगा।',
+    step2_kicker: 'चरण 2 / 5', step2_title: 'आप मुझे किस नाम से बुलाना चाहेंगे?', step2_desc: 'कोई भी नाम रखें—या Skip दबाकर DekhoSuno रहने दें।',
+    step3_kicker: 'चरण 3 / 5', step3_title: 'अपने बारे में थोड़ा बताएं', step3_desc: 'इससे मैं आपकी गति और भाषा के अनुसार बात कर सकूँगा।',
     label_your_name: 'आपका नाम', label_age_group: 'उम्र वर्ग', label_city: 'शहर या इलाका (वैकल्पिक)',
-    step4_kicker: 'चरण 4 / 5', step4_title: 'मैं आपसे कैसे बात करूँ?', step4_desc: 'अपनी पसंद का तरीका चुनें।',
-    style_warm_t: 'अपनापन और सम्मान (Warm)', style_warm_d: 'धैर्य के साथ, "आप / जी" लगाकर सरल शब्दों में।',
-    style_concise_t: 'सीधा और संक्षिप्त (Direct)', style_concise_d: 'छोटे और सटीक जवाब।',
-    style_detail_t: 'विस्तार से (Detailed)', style_detail_d: 'दवाइयों और कागज़ों की पूरी जानकारी।',
-    step5_kicker: 'चरण 5 / 5', step5_title: 'आपको किस काम में मदद चाहिए?',
-    step5_desc: 'एक या अधिक चुनें—आप बाद में भी कुछ भी पूछ सकते हैं।',
-    qa_med: 'दवाई / कागज़ पढ़ें', qa_keys: 'कहाँ रखा है?', qa_scam: 'मैसेज / स्कैम जाँचें', qa_weather: 'आज का मौसम व हवा',
+    step4_kicker: 'चरण 4 / 5', step4_title: 'बातचीत का तरीका', step4_desc: 'अपनी पसंद चुनें।',
+    style_warm_t: 'सहज और सम्मानजनक', style_warm_d: 'स्पष्ट और सरल शब्दों में बात।',
+    style_concise_t: 'सीधा और संक्षिप्त', style_concise_d: 'छोटे और सटीक उत्तर।',
+    style_detail_t: 'विस्तार से', style_detail_d: 'दवाइयों, कागज़ों या विषयों की पूरी जानकारी।',
+    step5_kicker: 'चरण 5 / 5', step5_title: 'किस विषय में मदद चाहिए?', step5_desc: 'एक या अधिक चुनें।',
+    qa_med: 'दवाई / कागज़ पढ़ें', qa_keys: 'कहाँ रखा है?', qa_scam: 'मैसेज / स्कैम जाँचें', qa_weather: 'मौसम व AQI',
     btn_camera: 'कैमरा', btn_type: 'लिखें', drawer_title: 'सेटिंग्स और याददाश्त'
   },
   en: {
-    step2_kicker: 'Step 2 of 5', step2_title: 'What would you like to call me?',
-    step2_desc: 'Give me any name you prefer—or tap Skip to keep DekhoSuno.',
-    step3_kicker: 'Step 3 of 5', step3_title: 'Tell me a little about yourself',
-    step3_desc: 'This helps me address you respectfully and match your pace.',
+    step2_kicker: 'Step 2 of 5', step2_title: 'What would you like to call me?', step2_desc: 'Pick a name—or tap Skip to keep DekhoSuno.',
+    step3_kicker: 'Step 3 of 5', step3_title: 'A few details about you', step3_desc: 'Helps tailor tone, pacing, and local info.',
     label_your_name: 'Your Name', label_age_group: 'Age Group', label_city: 'City or Area (Optional)',
-    step4_kicker: 'Step 4 of 5', step4_title: 'How should I talk to you?', step4_desc: 'Choose your preferred conversation style.',
-    style_warm_t: 'Warm & Respectful', style_warm_d: 'Patient, polite ("Aap / Ji"), simple everyday words.',
-    style_concise_t: 'Crisp & Direct', style_concise_d: 'Short, straight-to-the-point answers.',
-    style_detail_t: 'Detailed & Step-by-Step', style_detail_d: 'Thorough explanations for medicines and documents.',
-    step5_kicker: 'Step 5 of 5', step5_title: 'What kind of help do you need?',
-    step5_desc: 'Pick one or more—you can always ask anything later.',
-    qa_med: 'Read Medicine / Paper', qa_keys: 'Where Did I Keep It?', qa_scam: 'Check Scam SMS', qa_weather: 'Today’s Weather & AQI',
+    step4_kicker: 'Step 4 of 5', step4_title: 'Response style', step4_desc: 'Choose how answers are structured.',
+    style_warm_t: 'Clear & Respectful', style_warm_d: 'Calm, everyday phrasing.',
+    style_concise_t: 'Crisp & Direct', style_concise_d: 'Short, straight answers.',
+    style_detail_t: 'Detailed', style_detail_d: 'Step-by-step explanations and formulas.',
+    step5_kicker: 'Step 5 of 5', step5_title: 'Primary focus areas', step5_desc: 'Select one or more.',
+    qa_med: 'Read Label / Doc', qa_keys: 'Saved Items', qa_scam: 'Check SMS', qa_weather: 'Weather & AQI',
     btn_camera: 'Camera', btn_type: 'Type', drawer_title: 'Settings & Memory'
   }
 };
@@ -58,22 +52,16 @@ document.addEventListener('DOMContentLoaded', () => {
 function initTheme() { document.documentElement.setAttribute('data-theme', localStorage.getItem('dekhosuno_theme') || 'light'); }
 function toggleTheme() {
   const next = (document.documentElement.getAttribute('data-theme') || 'light') === 'light' ? 'dark' : 'light';
-  document.documentElement.setAttribute('data-theme', next);
-  localStorage.setItem('dekhosuno_theme', next);
+  document.documentElement.setAttribute('data-theme', next); localStorage.setItem('dekhosuno_theme', next);
 }
-function showView(v) {
-  $('onboarding-view').classList.toggle('hidden', v === 'home');
-  $('home-view').classList.toggle('hidden', v !== 'home');
-}
+function showView(v) { $('onboarding-view').classList.toggle('hidden', v === 'home'); $('home-view').classList.toggle('hidden', v !== 'home'); }
 
 function renderLanguageGrid() {
   const grid = $('language-grid');
   grid.innerHTML = LANGUAGES.map((l) => `<button type="button" class="lang-pill ${draftProfile.languageCode === l.code ? 'selected' : ''}" data-code="${l.code}" data-name="${l.latin}"><span class="native">${l.native}</span><span class="latin">${l.latin}</span></button>`).join('');
   grid.querySelectorAll('.lang-pill').forEach((btn) => btn.addEventListener('click', () => {
     grid.querySelectorAll('.lang-pill').forEach((b) => b.classList.remove('selected'));
-    btn.classList.add('selected');
-    draftProfile.languageCode = btn.dataset.code;
-    draftProfile.languageName = btn.dataset.name;
+    btn.classList.add('selected'); draftProfile.languageCode = btn.dataset.code; draftProfile.languageName = btn.dataset.name;
     applyTranslations(draftProfile.languageCode);
   }));
 }
@@ -89,17 +77,11 @@ function updateStepUI() {
   $('onboard-progress').style.width = `${currentStep * 20}%`;
   $('onboard-back-btn').classList.toggle('hidden', currentStep === 1);
   const name = $('ai-name-input').value.trim() || draftProfile.aiName || 'DekhoSuno';
-  $('onboard-next-btn').textContent = currentStep === 5 ? (draftProfile.languageCode === 'en' ? `Start Using ${name} →` : `${name} शुरू करें →`) : (draftProfile.languageCode === 'en' ? 'Continue →' : 'आगे बढ़ें →');
+  $('onboard-next-btn').textContent = currentStep === 5 ? (draftProfile.languageCode === 'en' ? `Start ${name} →` : `${name} शुरू करें →`) : (draftProfile.languageCode === 'en' ? 'Continue →' : 'आगे बढ़ें →');
 }
 
 function finishOnboarding() {
-  saveProfile({
-    ...draftProfile,
-    aiName: $('ai-name-input').value.trim() || draftProfile.aiName || 'DekhoSuno',
-    userName: $('user-name-input').value.trim(),
-    city: $('user-city-input').value.trim(),
-    onboarded: true
-  });
+  saveProfile({ ...draftProfile, aiName: $('ai-name-input').value.trim() || draftProfile.aiName || 'DekhoSuno', userName: $('user-name-input').value.trim(), city: $('user-city-input').value.trim(), onboarded: true });
   enterWorkspace();
 }
 
@@ -127,20 +109,18 @@ function refreshIdentityUI(p = getProfile()) {
   $('header-ai-name').textContent = p.aiName || 'DekhoSuno';
   $('drawer-ai-name').value = p.aiName || 'DekhoSuno';
   const who = p.userName ? ` ${p.userName}` : '';
-  $('welcome-greeting').textContent = p.languageCode === 'en' ? `Namaste${who}, I am ${p.aiName}.` : `नमस्ते${who}, मैं ${p.aiName} हूँ।`;
-  $('welcome-subtitle').textContent = p.languageCode === 'en' ? 'Speak or pick an action below.' : 'बोलें या नीचे से कोई विकल्प चुनें।';
+  $('welcome-greeting').textContent = p.languageCode === 'en' ? `Hello${who}, I am ${p.aiName}.` : `नमस्ते${who}, मैं ${p.aiName} हूँ।`;
+  $('welcome-subtitle').textContent = p.languageCode === 'en' ? 'Speak or select an option below.' : 'बोलें या नीचे से कोई विकल्प चुनें।';
 }
 
 function updateVoiceUIState(state) {
   const p = getProfile(), en = p.languageCode === 'en';
-  $('voice-orb')?.classList.toggle('listening', state === 'listening');
-  $('voice-orb')?.classList.toggle('speaking', state === 'speaking');
   $('mic-status-dot').classList.toggle('live', state === 'listening');
   $('mic-status-dot').classList.toggle('busy', state === 'speaking');
   $('dock-mic-btn').classList.toggle('muted', state === 'muted');
   $('dock-mic-btn').classList.toggle('speaking', state === 'speaking');
-  $('mic-state-label').textContent = state === 'speaking' ? (en ? 'Speaking' : 'बोल रहा हूँ') : state === 'muted' ? (en ? 'Muted' : 'बंद है') : (en ? 'Listening' : 'सुन रहा हूँ');
-  $('type-stop-icon').textContent = state === 'speaking' ? '⏹️' : '⌨️';
+  $('mic-state-label').textContent = state === 'speaking' ? (en ? 'Speaking' : 'बोल रहा हूँ') : state === 'muted' ? (en ? 'Mic Off' : 'माइक बंद') : (en ? 'Mic On' : 'माइक चालू');
+  $('type-stop-icon').textContent = state === 'speaking' ? '■' : '✎';
   $('type-stop-label').textContent = state === 'speaking' ? (en ? 'Stop' : 'रुकें') : (en ? 'Type' : 'लिखें');
 }
 
@@ -166,15 +146,11 @@ function bindWorkspaceEvents() {
     const a = c.dataset.action, p = getProfile();
     if (a === 'scan_medicine') triggerDirectCameraScan('expiry_label');
     else if (a === 'kahaan_rakha') handleUserQuery('मैंने क्या-क्या कहाँ रखा है या सेव किया है, बताएं।');
-    else if (a === 'scam_check') { $('text-input-bar').classList.remove('hidden'); $('chat-text-input').placeholder = 'संदिग्ध SMS या लिंक यहाँ पेस्ट करें...'; $('chat-text-input').focus(); }
+    else if (a === 'scam_check') { $('text-input-bar').classList.remove('hidden'); $('chat-text-input').placeholder = 'SMS या लिंक यहाँ पेस्ट करें...'; $('chat-text-input').focus(); }
     else if (a === 'weather_aqi') handleUserQuery(`आज ${p.city || 'Noida'} में मौसम और AQI कैसा है?`);
   }));
 
-  $('dock-camera-btn').addEventListener('click', () => {
-    if (isCameraOpen()) stopCamera('user_closed');
-    else triggerDirectCameraScan('ocr_document');
-  });
-
+  $('dock-camera-btn').addEventListener('click', () => isCameraOpen() ? stopCamera('user_closed') : triggerDirectCameraScan('ocr_document'));
   $('close-camera-btn').addEventListener('click', () => stopCamera('user_closed'));
   $('torch-toggle-btn').addEventListener('click', () => toggleTorch());
   $('capture-now-btn').addEventListener('click', async () => {
@@ -227,7 +203,7 @@ function bindWorkspaceEvents() {
   $('clear-all-data-btn').addEventListener('click', () => {
     clearAllLocalData(); conversationHistory = []; $('message-list').innerHTML = ''; $('welcome-hero').classList.remove('hidden');
     refreshSavedMemoryDrawer(); closeD();
-    speakText('सारा डेटा मिटा दिया गया है।', getProfile(), updateVoiceUIState);
+    speakText('डेटा हटा दिया गया है।', getProfile(), updateVoiceUIState);
   });
 }
 
@@ -235,8 +211,8 @@ function refreshSavedMemoryDrawer() {
   const entries = Object.entries(getMemoryStore().kahaan_rakha || {});
   $('saved-count-badge').textContent = String(entries.length);
   $('saved-items-list').innerHTML = entries.length
-    ? entries.map(([k, v]) => `<li><strong>${esc(v.item || k)}</strong>: ${esc(v.location)}<br/><small style="color:var(--text-secondary)">${esc(v.saved_at || '')}</small></li>`).join('')
-    : '<li>अभी तक कोई चीज़ सेव नहीं की गई है।</li>';
+    ? entries.map(([k, v]) => `<li><strong>${esc(v.item || k)}</strong>: ${esc(v.location)}<br/><small style="color:var(--muted)">${esc(v.saved_at || '')}</small></li>`).join('')
+    : '<li>कोई आइटम सेव नहीं है।</li>';
 }
 
 async function handleUserQuery(userText, isInternalScan = false) {
@@ -252,7 +228,7 @@ async function handleUserQuery(userText, isInternalScan = false) {
   const profile = getProfile();
   const savedMemory = getMemoryStore();
   $('welcome-hero').classList.add('hidden');
-  appendMessage('user', profile.userName || 'आप', isInternalScan ? '📷 कैमरा से स्कैन किया गया' : clean);
+  appendMessage('user', profile.userName || 'आप', isInternalScan ? 'कैमरा स्कैन' : clean);
   conversationHistory.push({ role: 'user', content: clean });
   if (conversationHistory.length > 16) conversationHistory = conversationHistory.slice(-16);
 
@@ -289,7 +265,7 @@ async function handleUserQuery(userText, isInternalScan = false) {
     setToolActivity(false);
     if (finalReply) {
       appendMessage('assistant', profile.aiName, finalReply, /सावधान|फ़र्ज़ी|फर्जी|scam|expired|समाप्त|warning/i.test(finalReply));
-      speakText(finalReply, profile, updateVoiceUIState, { getProfile, onTranscript: handleUserQuery, onStateChange: updateVoiceUIState });
+      speakText(finalReply, profile, updateVoiceUIState);
     }
   } catch {
     setToolActivity(false);
@@ -302,18 +278,63 @@ async function handleUserQuery(userText, isInternalScan = false) {
 function setToolActivity(v, t = '') { $('tool-activity-text').textContent = t; $('tool-activity-bar').classList.toggle('hidden', !v); }
 function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
+function splitCells(line) {
+  return line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+}
+
+function isSeparatorRow(line) {
+  const cells = splitCells(line);
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
 function formatRichMessageHtml(raw) {
   const math = [];
-  let txt = String(raw).replace(/\$\$([\s\S]+?)\$\$|\$([^\n$]+?)\$/g, (m) => `@@M${math.push(m) - 1}@@`).replace(/\s+-\s+(\*\*|[-•*])/g, '\n$1');
+  let txt = String(raw).replace(/\$\$([\s\S]+?)\$\$|\$([^\n$]+?)\$/g, (m) => `@@M${math.push(m) - 1}@@`);
   const fmt = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/@@M(\d+)@@/g, (_, i) => math[Number(i)]);
-  let html = '', ul = false;
-  for (const l of txt.split(/\r?\n/)) {
-    const line = l.trim();
-    if (!line) { if (ul) { html += '</ul>'; ul = false; } continue; }
+
+  const lines = txt.split(/\r?\n/);
+  let html = '', ul = false, i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (!line) {
+      if (ul) { html += '</ul>'; ul = false; }
+      i++;
+      continue;
+    }
+
+    if (line.includes('|') && i + 1 < lines.length && isSeparatorRow(lines[i + 1].trim())) {
+      if (ul) { html += '</ul>'; ul = false; }
+      const headers = splitCells(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim().includes('|') && !isSeparatorRow(lines[i].trim())) {
+        rows.push(splitCells(lines[i].trim()));
+        i++;
+      }
+      html += '<div class="msg-table-wrap"><table class="msg-table"><thead><tr>';
+      headers.forEach((h) => { html += `<th>${fmt(h)}</th>`; });
+      html += '</tr></thead><tbody>';
+      rows.forEach((r) => {
+        html += '<tr>';
+        r.forEach((c) => { html += `<td>${fmt(c)}</td>`; });
+        html += '</tr>';
+      });
+      html += '</tbody></table></div>';
+      continue;
+    }
+
     const bm = line.match(/^[-•*]\s+(.*)$/);
-    if (bm) { if (!ul) { html += '<ul class="msg-list">'; ul = true; } html += `<li>${fmt(bm[1])}</li>`; }
-    else { if (ul) { html += '</ul>'; ul = false; } html += `<p>${fmt(line)}</p>`; }
+    if (bm) {
+      if (!ul) { html += '<ul class="msg-list">'; ul = true; }
+      html += `<li>${fmt(bm[1])}</li>`;
+    } else {
+      if (ul) { html += '</ul>'; ul = false; }
+      html += `<p>${fmt(line)}</p>`;
+    }
+    i++;
   }
+
   return (ul ? html + '</ul>' : html) || `<p>${fmt(raw)}</p>`;
 }
 
@@ -323,7 +344,12 @@ function appendMessage(role, sender, text, isAlert = false) {
   const body = document.createElement('div');
   body.className = 'msg-body';
   body.innerHTML = formatRichMessageHtml(text);
-  if (window.renderMathInElement) window.renderMathInElement(body, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
+  if (window.renderMathInElement) {
+    window.renderMathInElement(body, {
+      delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
+      throwOnError: false
+    });
+  }
   card.innerHTML = `<span class="msg-meta">${esc(sender)}</span>`;
   card.appendChild(body);
   $('message-list').appendChild(card);
