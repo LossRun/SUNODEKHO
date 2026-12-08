@@ -188,7 +188,7 @@ export async function runLiveBurst({
 }) {
   closeLiveSocket();
 
-  const models = ['models/gemini-2.5-flash-native-audio-latest', 'models/gemini-2.5-flash-preview-native-audio-dialog'];
+  const models = ['models/gemini-2.5-flash-native-audio-latest', 'models/gemini-2.5-flash-native-audio-preview-09-2025'];
   let modelIdx = 0;
 
   const attemptModel = async () => {
@@ -218,6 +218,7 @@ export async function runLiveBurst({
           model: modelName,
           generationConfig: {
             responseModalities: ['AUDIO'],
+            thinkingConfig: { thinkingBudget: 0 },
             speechConfig: {
               voiceConfig: {
                 prebuiltVoiceConfig: { voiceName: 'Aoede' }
@@ -316,7 +317,7 @@ export async function runLiveBurst({
         for (const p of parts) {
           if (p.inlineData?.data && p.inlineData?.mimeType?.startsWith('audio/pcm')) {
             enqueuePcm24k(p.inlineData.data, onStateChange);
-          } else if (p.text) {
+          } else if (p.text && !p.thought) {
             assistantTextAcc += p.text;
             if (typeof onAssistantText === 'function') onAssistantText(assistantTextAcc.trim(), false);
           }

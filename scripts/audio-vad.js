@@ -73,7 +73,7 @@ export async function startAlwaysOnListener({
     const source = audioCtx.createMediaStreamSource(micStream);
     processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
     const sampleRate = audioCtx.sampleRate;
-    const RMS_THRESHOLD = 0.022;
+    const RMS_THRESHOLD = 0.045;
 
     processorNode.onaudioprocess = (e) => {
       if (!isListening || isBusyTurn || isLivePlaying()) return;
@@ -103,7 +103,7 @@ export async function startAlwaysOnListener({
           silenceStart = 0;
           const burstChunks = [...activePcmChunks];
           activePcmChunks = [];
-          if (burstChunks.length >= 4) {
+          if (burstChunks.length >= 6) {
             dispatchSingleLiveSession(burstChunks, {
               getProfile,
               getMemoryStore,
